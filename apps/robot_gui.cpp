@@ -26,6 +26,12 @@ namespace {
 
 using robotics::kinematics::Joint2D;
 using robotics::kinematics::MotionStop2D;
+using robotics::kinematics::ToolFrame2D;
+using robotics::kinematics::ToolGoal2D;
+using robotics::kinematics::ToolTask2D;
+using robotics::kinematics::resolveToolGoal2D;
+using robotics::kinematics::toolAngleError2D;
+using robotics::kinematics::toolFrame2D;
 using robotics::math::Vec2;
 
 constexpr int initialWidth = 1260;
@@ -190,6 +196,16 @@ void drawArm(const Viewport& view, std::span<const Vec2> positions,
     }
 }
 
+void drawToolFrame(const Viewport& view, const ToolFrame2D& frame, Color color) {
+    const double unit = 1.0 / view.pixelsPerMetre;
+    const auto origin = view.toScreen(frame.position);
+    const auto arrow = view.toScreen(frame.toWorld({28 * unit, 0.0}));
+    DrawLineEx(origin, view.toScreen(frame.toWorld({0.0, 16 * unit})), 2.0F, orange);
+    DrawLineEx(origin, arrow, 2.0F, color);
+    DrawLineEx(arrow, view.toScreen(frame.toWorld({20 * unit, 4 * unit})), 2.0F, color);
+    DrawLineEx(arrow, view.toScreen(frame.toWorld({20 * unit, -4 * unit})), 2.0F, color);
+}
+
 // A subdued end-effector trajectory silhouette. Points come from FK samples
 // of the planner's verified spline (or its fallback joint-space polyline),
 // not from a naive straight line between the tool and its Cartesian goal.
@@ -269,11 +285,11 @@ void drawJointTraces(const Viewport& view,
 }
 
 bool button(int x, int y, int w, int h, const char* label,
-            Vector2 mouse, bool pressed, bool enabled = true) {
+            Vector2 mouse, bool pressed, bool enabled = true, bool selected = false) {
     const Rectangle rect{static_cast<float>(x), static_cast<float>(y),
                          static_cast<float>(w), static_cast<float>(h)};
     const bool hover = enabled && CheckCollisionPointRec(mouse, rect);
-    DrawRectangleRec(rect, !enabled ? gridColor : hover ? blue : Color{47, 65, 86, 255});
+    DrawRectangleRec(rect, !enabled ? gridColor : (hover || selected) ? blue : Color{47, 65, 86, 255});
     const int font = 15;
     DrawText(label, x + (w - MeasureText(label, font)) / 2,
              y + (h - font) / 2, font, enabled ? light : muted);
@@ -363,9 +379,11 @@ void drawTargetBody(const Viewport& viewport, Vec2 center,
     }
 }
 
-bool drawTargetObjectPanel(int panelX,
+enum class TargetPanelChange { None, Geometry, Task };
+
+TargetPanelChange drawTargetObjectPanel(int panelX,
                            robotics::kinematics::MotionSettings2D& settings,
-                           double finalLinkLength, Vector2 mouse, bool click) {
+                           std::span<const Joint2D> joints, Vector2 mouse, bool click) {
     auto& object = *settings.targetObject;
     using robotics::kinematics::TargetShape2D;
     const int left = panelX + 20;
@@ -386,10 +404,10 @@ bool drawTargetObjectPanel(int panelX,
     }
     y += 52;
 
-    auto row = [&](const char* title, double& value,
-                   double step, double minimum, double maximum) {
+    auto row = [&](const char* title, double& value, double step,
+                   double minimum, double maximum, const char* unit = "m") {
         DrawText(title, left, y + 5, 15, muted);
-        DrawText(TextFormat("%.2f m", value), left + 120, y + 5, 15, light);
+        DrawText(TextFormat("%.2f %s", value, unit), left + 120, y + 5, 15, light);
         const bool decrease = button(left + 234, y, 30, 29, "-", mouse, click);
         const bool increase = button(left + 274, y, 30, 29, "+", mouse, click);
         if (decrease || increase) {
@@ -411,19 +429,44 @@ bool drawTargetObjectPanel(int panelX,
     }
     row("Shaft margin", object.clearance, 0.02, 0.0, 0.3);
     row("Tool length", object.toolLength, 0.02, 0.02,
-        std::max(0.02, std::min(0.8, finalLinkLength - 0.02)));
+        std::max(0.02, std::min(0.8, joints.back().length - 0.02)));
 
-    y += 20;
+    const bool geometryChanged = changed;
+    changed = false;
     DrawLine(left, y, left + 303, y, gridColor);
-    y += 21;
-    DrawText("Red: solid object (other links avoid).", left, y, 13, muted);
-    y += 24;
-    DrawText("Green: terminal tool-contact section.", left, y, 13, muted);
-    y += 24;
-    DrawText("Shaft stays outside object + margin.", left, y, 13, muted);
-    y += 27;
-    DrawText("Changes invalidate the previous path.", left, y, 13, orange);
-    return changed;
+    y += 18;
+    DrawText("TARGET TASK", left, y, 17, light);
+    y += 28;
+    auto& task = settings.toolTask;
+    const bool available = joints.size() >= 3;
+    const bool approach = task && task->approachDistance > 0.0;
+    if (button(left, y, 98, 30, "POSITION", mouse, click, true, !task) && task) {
+        task.reset();
+        changed = true;
+    }
+    if (button(left + 103, y, 98, 30, "POSE", mouse, click, available, task && !approach) &&
+        (!task || approach)) {
+        task = ToolTask2D{task ? task->angle : 0.0};
+        changed = true;
+    }
+    if (button(left + 206, y, 98, 30, "APPROACH", mouse, click, available, approach) &&
+        !approach) {
+        task = ToolTask2D{task ? task->angle : 0.0, 0.30};
+        changed = true;
+    }
+    y += 42;
+    if (task) {
+        const double previous = task->angle * radToDeg;
+        double heading = previous;
+        row("Heading", heading, 5.0, -180.0, 180.0, "deg");
+        if (heading != previous) task->angle = heading * degToRad;
+        if (task->approachDistance > 0.0)
+            row("Stand-off", task->approachDistance, 0.05, 0.05, 1.0);
+    } else if (!available) {
+        DrawText("Pose and approach require 3+ joints.", left, y, 13, muted);
+    }
+    if (geometryChanged) return TargetPanelChange::Geometry;
+    return changed ? TargetPanelChange::Task : TargetPanelChange::None;
 }
 
 bool drawObstaclePanel(int x, int height, CanvasTool& tool,
@@ -813,6 +856,7 @@ void drawAnalysisPanel(int panelX, int height, TelemetryRecorder2D& recorder,
 
 void drawSidebar(int screenWidth, int height, const std::vector<Joint2D>& joints,
                  Vec2 target, Vec2 endEffector, Vec2 tipVelocity,
+                 const std::optional<ToolGoal2D>& goal, double heading,
                  double error, double elapsed, bool paused,
                  bool reached, bool stalled, bool constrained, bool unreachable,
                  bool noPath, bool planning, MotionStop2D stop, const char* failureReason,
@@ -863,6 +907,11 @@ void drawSidebar(int screenWidth, int height, const std::vector<Joint2D>& joints
     y += 27;
     DrawText(TextFormat("Speed:   %.3f m/s", tipVelocity.length()), left, y, 15, muted);
     y += 34;
+    if (goal) {
+        DrawText(TextFormat("Heading: %.1f / %.1f deg", heading * radToDeg,
+                            goal->frame.angle * radToDeg), left, y, 15, muted);
+        y += 27;
+    }
     DrawLine(x + 20, y, screenWidth - 20, y, gridColor);
     y += 20;
 
@@ -942,7 +991,7 @@ int main() {
     bool draggingTarget = false;
     const auto recordFrame = [&](PlannerState2D state) {
         recorder.record(simulatedTime, joints, target, state, obstacles,
-                        motionSettings.targetObject);
+                        motionSettings.targetObject, motionSettings.toolTask);
     };
     recordFrame(PlannerState2D::Idle);
 
@@ -1000,6 +1049,7 @@ int main() {
                     feedback.clear();
                 }
                 robot = std::move(nextRobot);
+                if (joints.size() < 3) motionSettings.toolTask.reset();
                 target = jointCount >= 4 ? forwardKinematics(joints).back() :
                                               Vec2{1.5, 1.5};
                 simulatedTime = 0.0;
@@ -1180,14 +1230,22 @@ int main() {
         const auto& displayJoints = playback ? playback->joints : joints;
         const auto& displayObstacles = playback ? playback->obstacles : obstacles;
         const auto& displayObject = playback ? playback->targetObject : motionSettings.targetObject;
+        const auto& displayTask = playback ? playback->toolTask : motionSettings.toolTask;
         const Vec2 physicalTarget = playback ? playback->target : target;
-        const Vec2 displayTarget = draggingTarget && !playback ? targetPreview : physicalTarget;
+        const Vec2 selectedTarget = draggingTarget && !playback ? targetPreview : physicalTarget;
+        const auto displayGoal = displayTask ?
+            std::optional{resolveToolGoal2D(selectedTarget, *displayTask, displayObject)} :
+            std::nullopt;
+        const Vec2 displayTarget = displayGoal ? displayGoal->frame.position : selectedTarget;
         const auto positions = forwardKinematics(displayJoints);
+        const auto tool = displayGoal ? toolFrame2D(positions) : ToolFrame2D{};
         const auto jacobian = endEffectorJacobian(positions);
         const auto velocity = endEffectorVelocity(jacobian, displayJoints);
         const double error = (displayTarget - positions.back()).length();
         const bool reached = !draggingTarget && motionState.reached &&
-                             error <= motionSettings.positionTolerance;
+            error <= motionSettings.positionTolerance &&
+            (!displayGoal || std::abs(toolAngleError2D(displayGoal->frame.angle, tool.angle)) <=
+                             displayGoal->angleTolerance);
         const bool stalled = !reached && motionState.blocked;
         const bool planning = asyncPlanner.busy();
         const double radius = displayTarget.length();
@@ -1218,6 +1276,11 @@ int main() {
                   replayActive ? -1 : selectedObstacle);
         if (displayObject)
             drawTargetBody(viewport, physicalTarget, *displayObject);
+        if (displayGoal && displayGoal->isApproach()) {
+            const auto standOff = viewport.toScreen(displayGoal->standOff());
+            DrawLineEx(standOff, viewport.toScreen(displayTarget), 1.5F, blue);
+            DrawCircleLines(static_cast<int>(standOff.x), static_cast<int>(standOff.y), 6.0F, blue);
+        }
         if (activeTab == 3 && !replayActive && plannedMotion.pathAvailable())
             drawJointTraces(viewport, plannedMotion.jointTraces(),
                             displayJoints, plannedMotion.finalJointAngles());
@@ -1231,6 +1294,10 @@ int main() {
             plannedMotion.searchFailed() || !planningError.empty() || stalled;
         drawArm(viewport, positions, displayJoints, displayTarget,
                 !unreachable && !displayFailure, displayObject);
+        if (displayGoal) {
+            drawToolFrame(viewport, displayGoal->frame, unreachable || displayFailure ? red : blue);
+            drawToolFrame(viewport, tool, green);
+        }
         if (activeTab == 3)
             drawCollisionEnvelope(viewport, positions, displayJoints, physicalTarget,
                                   motionSettings, displayObject);
@@ -1272,6 +1339,7 @@ int main() {
                                                    linkRadii2D(next.joints)))
                         throw std::invalid_argument("Robot intersects an obstacle");
                     robot = std::move(next);
+                    if (joints.size() < 3) motionSettings.toolTask.reset();
                     appliedDefinition = draft;
                     jointCount = static_cast<int>(draft.size());
                     target = forwardKinematics(joints).back();
@@ -1299,14 +1367,22 @@ int main() {
             if (button(panelX + 179, headerHeight + 83, 146, 31,
                        "OBSTACLES", cursor, click))
                 targetEditorActive = false;
-            const bool changed = targetEditorActive ?
-                drawTargetObjectPanel(panelX, motionSettings,
-                                      joints.back().length, cursor, click) :
-                drawObstaclePanel(panelX, height, canvasTool, obstacles,
-                                  selectedObstacle, obstacleFeedback,
-                                  positions, joints, motionSettings.obstacleClearance,
-                                  cursor, click);
-            if (changed) sceneChanged();
+            if (targetEditorActive) {
+                const auto changed = drawTargetObjectPanel(panelX, motionSettings, joints, cursor, click);
+                if (changed == TargetPanelChange::Geometry) sceneChanged();
+                if (changed == TargetPanelChange::Task) {
+                    asyncPlanner.cancel();
+                    plannedMotion.requestStop();
+                    pendingPlan = false;
+                    motionState = {};
+                    planningError.clear();
+                    canvasTool = CanvasTool::Target;
+                }
+            } else if (drawObstaclePanel(panelX, height, canvasTool, obstacles,
+                                         selectedObstacle, obstacleFeedback, positions, joints,
+                                         motionSettings.obstacleClearance, cursor, click)) {
+                sceneChanged();
+            }
         } else if (activeTab == 3) {
             const bool wasReplaying = replayActive;
             drawAnalysisPanel(panelX, height, recorder, analysisJoint, plotMetric,
@@ -1330,6 +1406,7 @@ int main() {
             }
         } else {
             drawSidebar(width, height, displayJoints, displayTarget, positions.back(), velocity,
+                        displayGoal, tool.angle,
                         error, playback ? playback->time : simulatedTime,
                         paused || replayActive, reached, stalled,
                         motionState.constrained, unreachable,
@@ -1341,7 +1418,7 @@ int main() {
                             plannedMotion.failureReason()),
                         plannedMotion.endEffectorDistance(),
                         plannedMotion.endEffectorTrace().empty() ? 0.0 :
-                            (target - plannedMotion.endEffectorTrace().front()).length());
+                            (displayTarget - plannedMotion.endEffectorTrace().front()).length());
         }
         EndDrawing();
     }

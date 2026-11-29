@@ -38,6 +38,7 @@ struct SearchContext {
     math::Vec2 target;
     std::span<const geometry::Obstacle2D> obstacles;
     std::stop_token cancellation;
+    bool protectTool{};
 
     [[nodiscard]] bool cancelled() const noexcept { return cancellation.stop_requested(); }
 
@@ -69,9 +70,15 @@ struct SearchContext {
             settings.targetClearance;
     }
 
+    [[nodiscard]] TargetObject2D targetGeometry() const {
+        auto object = *settings.targetObject;
+        if (protectTool) object.toolLength = 0.0;
+        return object;
+    }
+
     [[nodiscard]] bool targetClear(std::span<const math::Vec2> points) const {
         return settings.targetObject ?
-            targetApproachClear(points, target, *settings.targetObject, linkRadii) :
+            targetApproachClear(points, target, targetGeometry(), linkRadii) :
             targetApproachClear(points, target, settings.targetClearance, linkRadii);
     }
 
@@ -139,7 +146,7 @@ struct SearchContext {
         if (settings.targetObject) {
             return sweptArmClear2D(joints, a, b, obstacles, settings.linkClearance,
                                   settings.obstacleClearance, target,
-                                  *settings.targetObject, cancellation);
+                                  targetGeometry(), cancellation);
         }
         if (settings.targetClearance == 0.0) {
             return sweptArmClear2D(joints, a, b, obstacles, settings.linkClearance,
@@ -244,38 +251,73 @@ double distanceSquared(const Angles& a, const Angles& b) {
 }
 
 // Virtual damped Jacobian refinement within the physical joint intervals.
-// Return the remaining Cartesian error so the caller can distinguish slow
-// convergence from a reached pose that fails the separate collision check.
-[[nodiscard]] double refineIK(const SearchContext& c, Angles& q, math::Vec2 target) {
+// The optional third row differentiates the sum of the relative angles.
+// Express its residual in position-tolerance units for convergence tests.
+[[nodiscard]] double refineIK(const SearchContext& c, Angles& q, math::Vec2 target,
+                              const ToolGoal2D* goal = nullptr, double precision = 1.0) {
     auto positions = c.positions(q);
+    const double positionTolerance = c.settings.positionTolerance;
+    const double headingWeight = goal ? c.joints.back().length : 0.0;
+    const auto headingError = [&] {
+        return goal ? toolAngleError2D(goal->frame.angle, toolFrame2D(positions).angle) : 0.0;
+    };
+    const auto measure = [&](math::Vec2 difference, double heading) {
+        const double distance = difference.length();
+        return goal ? std::max(distance, positionTolerance *
+                                        (std::abs(heading) / goal->angleTolerance)) : distance;
+    };
     auto error = target - positions.back();
-    double residual = error.length();
+    double heading = headingError();
+    double residual = measure(error, heading);
+    double cost = goal ? std::hypot(error.length(), headingWeight * heading) : residual;
     Angles direction(q.size()), next(q.size());
-    for (int step = 0; step < 180 && residual > c.settings.positionTolerance; ++step) {
+    for (int step = 0; step < 180 && residual > precision * positionTolerance; ++step) {
         if (c.cancelled()) return std::numeric_limits<double>::infinity();
         auto jacobian = endEffectorJacobian(positions);
 
         // Freeze saturated joints that the gradient would push outward,
         // both in the normal equations and in the resulting update.
         double xx = 0.0025, xy = 0.0, yy = 0.0025;
+        math::Vec2 cross{};
+        double zz = 0.0025;
         for (std::size_t i = 0; i < q.size(); ++i) {
             const auto [low, high] = c.angleRange(i);
             auto& column = jacobian[i];
-            const double gradient = column.dot(error);
+            double angleColumn = headingWeight;
+            const double gradient = column.dot(error) + angleColumn * (headingWeight * heading);
             if (low == high || (q[i] <= low && gradient < 0.0) ||
-                (q[i] >= high && gradient > 0.0))
+                (q[i] >= high && gradient > 0.0)) {
                 column = {};
+                angleColumn = 0.0;
+            }
+            direction[i] = angleColumn;
             xx += column.x * column.x;
             xy += column.x * column.y;
             yy += column.y * column.y;
+            cross = cross + column * angleColumn;
+            zz += angleColumn * angleColumn;
         }
         const double determinant = xx * yy - xy * xy;
         if (!std::isfinite(determinant) || determinant <= 1e-15) break;
-        const math::Vec2 w{(yy * error.x - xy * error.y) / determinant,
-                           (xx * error.y - xy * error.x) / determinant};
+        const auto solvePosition = [&](math::Vec2 rhs) {
+            return math::Vec2{(yy * rhs.x - xy * rhs.y) / determinant,
+                              (xx * rhs.y - xy * rhs.x) / determinant};
+        };
+        auto w = solvePosition(error);
+        double angularCorrection = 0.0;
+        if (goal) {
+            // Schur complement reuses the translational 2 x 2 solve.
+            const auto coupling = solvePosition(cross);
+            const double divisor = zz - cross.dot(coupling);
+            if (!std::isfinite(divisor) || divisor <= 0.0) break;
+            angularCorrection = (headingWeight * heading - cross.dot(w)) / divisor;
+            if (!std::isfinite(angularCorrection)) break;
+            w = w - coupling * angularCorrection;
+        }
         if (!std::isfinite(w.x) || !std::isfinite(w.y)) break;
         for (std::size_t i = 0; i < q.size(); ++i)
-            direction[i] = std::clamp(jacobian[i].dot(w), -0.3, 0.3);
+            direction[i] = std::clamp(jacobian[i].dot(w) + direction[i] * angularCorrection,
+                                      -0.3, 0.3);
 
         bool improved = false;
         for (double alpha = 1.0; alpha >= 1.0 / 128.0; alpha *= 0.5) {
@@ -288,11 +330,15 @@ double distanceSquared(const Angles& a, const Angles& b) {
             if (!c.validJointAngles(next)) break;
             forwardKinematics(c.joints, next, positions);
             const auto nextError = target - positions.back();
-            const double nextResidual = nextError.length();
-            if (nextResidual < residual) {
+            const double nextHeading = headingError();
+            const double nextCost = goal ? std::hypot(nextError.length(), headingWeight * nextHeading) :
+                                           nextError.length();
+            if (nextCost < cost) {
                 q.swap(next);
                 error = nextError;
-                residual = nextResidual;
+                heading = nextHeading;
+                residual = measure(error, heading);
+                cost = nextCost;
                 improved = true;
                 break;
             }
@@ -348,21 +394,28 @@ std::optional<TwoLinkPose> twoLinkPose(const SearchContext& c, math::Vec2 target
 // connecting joint-space edge is checked using the existing full safety
 // constraints. This is a candidate, never a shortcut around collision checks.
 [[nodiscard]] std::vector<Angles> cartesianGuidedPath(
-    const SearchContext& c, const Angles& start, math::Vec2 target) {
-    const auto origin = c.positions(start).back();
+    const SearchContext& c, const Angles& start, math::Vec2 target,
+    const ToolGoal2D* goal = nullptr, double precision = 1.0) {
+    const auto initial = c.positions(start);
+    const auto origin = initial.back();
     const double distance = (target - origin).length();
     if (!std::isfinite(distance)) return {};
-    if (distance <= c.settings.positionTolerance)
+    const double startingHeading = goal ? toolFrame2D(initial).angle : 0.0;
+    const double rotation = goal ? toolAngleError2D(goal->frame.angle, startingHeading) : 0.0;
+    if (distance <= precision * c.settings.positionTolerance &&
+        (!goal || std::abs(rotation) <= precision * goal->angleTolerance))
         return c.valid(start) ? std::vector<Angles>{start} : std::vector<Angles>{};
     const int count = boundedSampleCount(distance / 0.18, 6, 28);
     std::vector<Angles> path{start};
     path.reserve(static_cast<std::size_t>(count + 1));
     Angles current = start;
+    ToolGoal2D intermediate;
+    if (goal) intermediate = *goal;
 
     for (int step = 1; step <= count; ++step) {
         if (c.cancelled()) return {};
-        const auto nextTarget = origin + (target - origin) *
-            (static_cast<double>(step) / count);
+        const double fraction = static_cast<double>(step) / count;
+        const auto nextTarget = origin + (target - origin) * fraction;
         Angles next;
         if (c.joints.size() == 2) {
             const auto pose = twoLinkPose(c, nextTarget);
@@ -382,7 +435,9 @@ std::optional<TwoLinkPose> twoLinkPose(const SearchContext& c, math::Vec2 target
             if (next.empty()) return {};
         } else {
             next = current;
-            if (!(refineIK(c, next, nextTarget) <= c.settings.positionTolerance) ||
+            intermediate.frame.angle = startingHeading + rotation * fraction;
+            if (!(refineIK(c, next, nextTarget, goal ? &intermediate : nullptr, precision) <=
+                  precision * c.settings.positionTolerance) ||
                 !c.validRobot(next) || !c.edge(current, next))
                 return {};
         }
@@ -675,7 +730,7 @@ DerivativeBounds derivativeBounds(const Bezier<6>& curve) {
 bool targetClearWithMargin(const SearchContext& c, std::span<const math::Vec2> points,
                            double displacement) {
     if (c.settings.targetObject) {
-        auto object = *c.settings.targetObject;
+        auto object = c.targetGeometry();
         object.clearance += displacement;
         return targetApproachClear(points, c.target, object, c.linkRadii);
     }
@@ -695,49 +750,25 @@ bool targetClearWithMargin(const SearchContext& c, std::span<const math::Vec2> p
     return true;
 }
 
-[[nodiscard]] bool splineArcClear(
-    const SearchContext& c, const std::vector<Angles>& waypoints,
-    const std::vector<Angles>& tangents, const std::vector<double>& distances,
-    std::size_t segment, double lo, double hi) {
-    if (c.cancelled()) return false;
-    const auto zero = [](const Angles& tangent) {
-        return std::all_of(tangent.begin(), tangent.end(), [](double t) { return t == 0.0; });
-    };
-    // With both tangents zero, the curve follows its chord monotonically.
-    // This keeps the linear check's explicit target-retreat guarantees.
-    if (zero(tangents[segment]) && zero(tangents[segment + 1])) {
-        auto begin = splinePose(waypoints, tangents, distances, segment, lo);
-        if (lo == 0.0 && hi == 1.0 && !c.settings.targetObject &&
-            c.settings.targetClearance > 0.0) {
-            // Preserve the legacy target's finer retreat checks near zero
-            // speed. A full chord sample alone can skip initial deepening.
-            const int samples = boundedSampleCount(
-                (distances[segment + 1] - distances[segment]) / 0.025, 24, 4096);
-            for (int k = 1; k <= samples; ++k) {
-                auto end = splinePose(waypoints, tangents, distances, segment,
-                                      static_cast<double>(k) / samples);
-                if (!c.edge(begin, end)) return false;
-                begin = std::move(end);
-            }
-            return true;
-        }
-        return c.edge(begin, splinePose(waypoints, tangents, distances, segment, hi));
-    }
+bool withinApproach(const ToolGoal2D& goal, math::Vec2 tip, double tolerance,
+                    double displacement) {
+    const auto direction = goal.frame.forward();
+    const auto fromContact = tip - goal.frame.position;
+    const double along = fromContact.dot(direction);
+    const double across = fromContact.dot({-direction.y, direction.x});
+    return along - displacement >= -goal.approachDistance - tolerance &&
+           along + displacement <= tolerance &&
+           std::abs(across) + displacement <= tolerance;
+}
 
-    std::vector<Bezier<6>> arc(c.joints.size());
-    const double h = distances[segment + 1] - distances[segment];
+[[nodiscard]] bool certifyCurve(const SearchContext& c, const std::vector<Bezier<6>>& arc,
+                                const ToolGoal2D* approach) {
     double reach = 0.0;
     for (std::size_t j = 0; j < arc.size(); ++j) {
         reach += c.joints[j].length;
-        auto curve = quintic(waypoints[segment][j], waypoints[segment + 1][j],
-                             h * tangents[segment][j], h * tangents[segment + 1][j]);
-        if (!std::all_of(curve.begin(), curve.end(), [](double angle) { return std::isfinite(angle); }))
+        if (!std::all_of(arc[j].begin(), arc[j].end(), [](double q) { return std::isfinite(q); }))
             return false;
-        if (hi < 1.0) curve = splitBezier(curve, hi).first;
-        if (lo > 0.0) curve = splitBezier(curve, lo / hi).second;
-        arc[j] = curve;
     }
-
     int remaining = 4096;
     Angles middle(arc.size());
     std::vector<math::Vec2> positions;
@@ -760,7 +791,28 @@ bool targetClearWithMargin(const SearchContext& c, std::span<const math::Vec2> p
         }
         if (!std::isfinite(displacement) || !c.validJointAngles(middle)) return false;
         forwardKinematics(c.joints, middle, positions);
-        if (anglesCertified &&
+
+        bool approachCertified = true;
+        if (approach) {
+            const auto pose = toolFrame2D(positions);
+            const double heading = toolAngleError2D(pose.angle, approach->frame.angle);
+            const double tolerance = c.settings.positionTolerance;
+            if (std::abs(heading) > approach->angleTolerance ||
+                !withinApproach(*approach, pose.position, tolerance, 0.0))
+                return false;
+            // Summing the controls gives the tool-heading curve. Compare
+            // unwrapped excursions to avoid accepting a hidden full turn.
+            Bezier<6> headings{};
+            headings.fill(heading);
+            for (std::size_t j = 0; j < controls.size(); ++j)
+                for (std::size_t k = 0; k < headings.size(); ++k)
+                    headings[k] += controls[j][k] - middle[j];
+            approachCertified = withinApproach(*approach, pose.position, tolerance, displacement) &&
+                std::all_of(headings.begin(), headings.end(), [&](double angle) {
+                    return std::abs(angle) + 1e-12 <= approach->angleTolerance;
+                });
+        }
+        if (anglesCertified && approachCertified &&
             !hasSelfCollision(positions, c.settings.linkClearance + 2.0 * displacement, c.linkRadii) &&
             !geometry::hasObstacleCollision(positions, c.obstacles,
                                              c.settings.obstacleClearance + displacement, c.linkRadii) &&
@@ -780,18 +832,97 @@ bool targetClearWithMargin(const SearchContext& c, std::span<const math::Vec2> p
     return certify(certify, arc, 0);
 }
 
+[[nodiscard]] bool splineArcClear(
+    const SearchContext& c, const std::vector<Angles>& waypoints,
+    const std::vector<Angles>& tangents, const std::vector<double>& distances,
+    std::size_t segment, double lo, double hi, const ToolGoal2D* approach = nullptr) {
+    if (c.cancelled()) return false;
+    const auto zero = [](const Angles& tangent) {
+        return std::all_of(tangent.begin(), tangent.end(), [](double t) { return t == 0.0; });
+    };
+    // With both tangents zero, the curve follows its chord monotonically.
+    // This keeps the linear check's explicit target-retreat guarantees.
+    if (!approach && zero(tangents[segment]) && zero(tangents[segment + 1])) {
+        auto begin = splinePose(waypoints, tangents, distances, segment, lo);
+        if (lo == 0.0 && hi == 1.0 && !c.settings.targetObject &&
+            c.settings.targetClearance > 0.0) {
+            // Preserve the legacy target's finer retreat checks near zero
+            // speed. A full chord sample alone can skip initial deepening.
+            const int samples = boundedSampleCount(
+                (distances[segment + 1] - distances[segment]) / 0.025, 24, 4096);
+            for (int k = 1; k <= samples; ++k) {
+                auto end = splinePose(waypoints, tangents, distances, segment,
+                                      static_cast<double>(k) / samples);
+                if (!c.edge(begin, end)) return false;
+                begin = std::move(end);
+            }
+            return true;
+        }
+        return c.edge(begin, splinePose(waypoints, tangents, distances, segment, hi));
+    }
+
+    std::vector<Bezier<6>> arc(c.joints.size());
+    const double h = distances[segment + 1] - distances[segment];
+    for (std::size_t j = 0; j < arc.size(); ++j) {
+        auto curve = quintic(waypoints[segment][j], waypoints[segment + 1][j],
+                             h * tangents[segment][j], h * tangents[segment + 1][j]);
+        if (hi < 1.0) curve = splitBezier(curve, hi).first;
+        if (lo > 0.0) curve = splitBezier(curve, lo / hi).second;
+        arc[j] = curve;
+    }
+    return certifyCurve(c, arc, approach);
+}
+
+[[nodiscard]] bool approachEdgeClear(const SearchContext& c, const Angles& from,
+                                     const Angles& to, const ToolGoal2D& goal) {
+    std::vector<Bezier<6>> line(from.size());
+    for (std::size_t j = 0; j < from.size(); ++j)
+        line[j] = quintic(from[j], to[j], 0.0, 0.0);
+    return certifyCurve(c, line, &goal);
+}
+
+constexpr double approachPrecision = 0.25;
+
+[[nodiscard]] bool appendApproach(const SearchContext& c, std::vector<Angles>& path,
+                                  const ToolGoal2D& goal) {
+    const int steps = boundedSampleCount(goal.approachDistance / 0.04, 1, 64);
+    const auto staging = goal.standOff();
+    for (int k = 1; k <= steps; ++k) {
+        if (c.cancelled()) return false;
+        const double fraction = static_cast<double>(k) / steps;
+        const math::Vec2 point{std::lerp(staging.x, goal.frame.position.x, fraction),
+                               std::lerp(staging.y, goal.frame.position.y, fraction)};
+        auto next = path.back();
+        if (!(refineIK(c, next, point, &goal, approachPrecision) <=
+              c.settings.positionTolerance * approachPrecision) ||
+            !approachEdgeClear(c, path.back(), next, goal))
+            return false;
+        path.push_back(std::move(next));
+    }
+    return true;
+}
+
 [[nodiscard]] PlannedJointPath2D prepareTrajectory(
-    const SearchContext& c, PlannedJointPath2D plan) {
+    const SearchContext& c, PlannedJointPath2D plan,
+    const SearchContext* contactContext) {
     if (plan.waypoints.size() < 2) return plan;
 
     // Consecutive duplicate RRT endpoints are harmless geometrically but
     // would produce a zero denominator in the spline parameterization.
     std::vector<Angles> unique;
-    for (auto& q : plan.waypoints) {
+    const auto originalApproachStart = plan.approachStart;
+    for (std::size_t k = 0; k < plan.waypoints.size(); ++k) {
+        auto& q = plan.waypoints[k];
         if (unique.empty() || unique.back() != q)
             unique.push_back(std::move(q));
+        if (k == originalApproachStart) plan.approachStart = unique.size() - 1;
     }
     plan.waypoints = std::move(unique);
+    if (contactContext && plan.approachStart >= plan.waypoints.size() - 1) {
+        plan.waypoints.clear();
+        plan.failure = PlanningFailure2D::ApproachBlocked;
+        return plan;
+    }
     if (plan.waypoints.size() < 2) return plan;
 
     const std::size_t count = plan.waypoints.size();
@@ -847,8 +978,10 @@ bool targetClearWithMargin(const SearchContext& c, std::span<const math::Vec2> p
             plan.failure = PlanningFailure2D::Cancelled;
             return plan;
         }
-        if (splineArcClear(c, plan.waypoints, plan.splineTangents,
-                           plan.pathDistances, segment, 0.0, 1.0)) {
+        const bool approaching = contactContext && segment >= plan.approachStart;
+        if (splineArcClear(approaching ? *contactContext : c, plan.waypoints,
+                           plan.splineTangents, plan.pathDistances, segment, 0.0, 1.0,
+                           approaching ? &*plan.toolGoal : nullptr)) {
             ++segment;
             continue;
         }
@@ -1031,6 +1164,15 @@ void validatePlan(const PlannedJointPath2D& plan, math::Vec2 target) {
     if (!std::isfinite(target.x) || !std::isfinite(target.y))
         throw std::invalid_argument("Non-finite plan target");
     if (!plan.found()) return;
+    if (plan.toolGoal) {
+        const auto& goal = *plan.toolGoal;
+        if (!std::isfinite(goal.frame.position.x) || !std::isfinite(goal.frame.position.y) ||
+            !std::isfinite(goal.frame.angle) || !std::isfinite(goal.angleTolerance) ||
+            goal.angleTolerance <= 0.0 || goal.angleTolerance > pi ||
+            !std::isfinite(goal.approachDistance) || goal.approachDistance < 0.0 ||
+            (goal.isApproach() && plan.approachStart >= plan.waypoints.size() - 1))
+            throw std::invalid_argument("Invalid tool goal or approach transition");
+    }
     const std::size_t jointCount = plan.waypoints.front().size();
     const auto validVector = [jointCount](const Angles& vector) {
         return vector.size() == jointCount &&
@@ -1097,25 +1239,58 @@ PlannedJointPath2D planJointPath2D(std::span<const Joint2D> joints,
     if (c.cancelled()) { output.failure = PlanningFailure2D::Cancelled; return output; }
     validate(c, target);
     if (c.cancelled()) { output.failure = PlanningFailure2D::Cancelled; return output; }
+
+    std::optional<SearchContext> contactContext;
+    if (settings.toolTask) {
+        output.toolGoal = resolveToolGoal2D(target, *settings.toolTask, settings.targetObject);
+        if (joints.size() < 3) {
+            output.failure = PlanningFailure2D::ToolPoseNeedsThreeJoints;
+            return output;
+        }
+        if (output.toolGoal->isApproach()) {
+            if (output.toolGoal->approachDistance <= 2.0 * settings.positionTolerance)
+                throw std::invalid_argument("Approach distance must exceed twice the position tolerance");
+            contactContext.emplace(c);
+            c.protectTool = true;
+        }
+    }
+    const auto* goal = output.toolGoal ? &*output.toolGoal : nullptr;
+    const auto goalPosition = goal ? goal->frame.position : target;
+    const auto searchPosition = contactContext ? goal->standOff() : goalPosition;
+    const double precision = contactContext ? approachPrecision : 1.0;
+    const auto orientationError = [goal](std::span<const math::Vec2> points) {
+        return goal ? std::abs(toolAngleError2D(goal->frame.angle, toolFrame2D(points).angle)) : 0.0;
+    };
     const Angles start = c.angles();
+    const auto startPoints = c.positions(start);
     // An already contacted target needs an escape path, not an immediate failure.
-    output.terminalError = (target - c.positions(start).back()).length();
-    if (output.terminalError <= settings.positionTolerance && c.valid(start)) {
+    output.terminalError = (goalPosition - startPoints.back()).length();
+    output.terminalOrientationError = orientationError(startPoints);
+    if (!contactContext && output.terminalError <= settings.positionTolerance &&
+        (!goal || output.terminalOrientationError <= goal->angleTolerance) && c.valid(start)) {
         output.waypoints = {start};
         return withEndEffectorTrace(c, std::move(output));
     }
     double reach = 0.0;
     for (const auto& joint : joints) reach += joint.length;
     if (!std::isfinite(reach)) throw std::overflow_error("Arm reach overflow");
-    if (target.length() > reach + settings.positionTolerance) {
+    if (goalPosition.length() > reach + settings.positionTolerance) {
         output.failure = PlanningFailure2D::OutOfReach;
+        return output;
+    }
+    if (contactContext && searchPosition.length() > reach + settings.positionTolerance) {
+        output.failure = PlanningFailure2D::ApproachBlocked;
         return output;
     }
     // A tool endpoint inside a solid obstacle cannot be a valid goal.
     for (const auto& obstacle : obstacles) {
-        if (geometry::pointHitsObstacle(target, obstacle,
-                                        settings.obstacleClearance + joints.back().linkRadius)) {
+        const double clearance = settings.obstacleClearance + joints.back().linkRadius;
+        if (geometry::pointHitsObstacle(goalPosition, obstacle, clearance)) {
             output.failure = PlanningFailure2D::GoalInObstacle;
+            return output;
+        }
+        if (contactContext && geometry::pointHitsObstacle(searchPosition, obstacle, clearance)) {
+            output.failure = PlanningFailure2D::ApproachBlocked;
             return output;
         }
     }
@@ -1133,18 +1308,35 @@ PlannedJointPath2D planJointPath2D(std::span<const Joint2D> joints,
     }
 
     std::mt19937 rng{0x526f626fU};
-    const double directLowerBound = output.terminalError;
+    const double directLowerBound = contactContext ?
+        (searchPosition - startPoints.back()).length() + goal->approachDistance :
+        output.terminalError;
+    bool blockedApproach = false;
     PlannedJointPath2D best;
     const auto consider = [&](std::vector<Angles> path) {
         if (path.empty() || c.cancelled()) return false;
         PlannedJointPath2D candidate;
+        candidate.toolGoal = output.toolGoal;
+        if (contactContext) {
+            candidate.approachStart = path.size() - 1;
+            if (!appendApproach(*contactContext, path, *goal)) {
+                blockedApproach = true;
+                return false;
+            }
+        }
         candidate.waypoints = std::move(path);
-        candidate.terminalError =
-            (target - c.positions(candidate.waypoints.back()).back()).length();
-        if (!(candidate.terminalError <= settings.positionTolerance)) return false;
-        candidate = withEndEffectorTrace(c, prepareTrajectory(c, std::move(candidate)));
-        if (!candidate.found() || !std::isfinite(candidate.endEffectorDistance))
+        const auto terminal = c.positions(candidate.waypoints.back());
+        candidate.terminalError = (goalPosition - terminal.back()).length();
+        candidate.terminalOrientationError = orientationError(terminal);
+        if (!(candidate.terminalError <= settings.positionTolerance) ||
+            (goal && candidate.terminalOrientationError > goal->angleTolerance))
             return false;
+        candidate = withEndEffectorTrace(c, prepareTrajectory(
+            c, std::move(candidate), contactContext ? &*contactContext : nullptr));
+        if (!candidate.found() || !std::isfinite(candidate.endEffectorDistance)) {
+            if (contactContext) blockedApproach = true;
+            return false;
+        }
         if (!best.found() || candidate.endEffectorDistance < best.endEffectorDistance)
             best = std::move(candidate);
         return true;
@@ -1240,14 +1432,14 @@ PlannedJointPath2D planJointPath2D(std::span<const Joint2D> joints,
     constexpr double maxRestartRadius = 1.5;
     constexpr double duplicateGoalDistance = 0.01;
 
-    int routes = consider(cartesianGuidedPath(c, start, target)) ? 1 : 0;
+    int routes = consider(cartesianGuidedPath(c, start, searchPosition, goal, precision)) ? 1 : 0;
     int attemptLimit = routes > 0 ? extraIKAttempts : maxIKAttempts;
     int rrtSearches = 0;
     bool foundIKPose = false;
     bool foundSafeGoal = false;
     std::vector<Angles> testedGoals;
     Angles anchor = start;
-    double anchorError = directLowerBound;
+    double anchorError = (searchPosition - startPoints.back()).length();
     double restartRadius = initialRestartRadius;
     std::uniform_real_distribution<double> unit(0.0, 1.0);
     for (int attempt = 0; attempt < attemptLimit && routes < maxRoutes &&
@@ -1267,9 +1459,9 @@ PlannedJointPath2D planJointPath2D(std::span<const Joint2D> joints,
                 seed[i] = std::lerp(low, high, unit(rng));
             }
         }
-        const double residual = refineIK(c, seed, target);
+        const double residual = refineIK(c, seed, searchPosition, goal, precision);
         if (c.cancelled()) break;
-        const bool reachedIK = residual <= settings.positionTolerance;
+        const bool reachedIK = residual <= precision * settings.positionTolerance;
         const bool safeGoal = reachedIK && c.valid(seed);
         if (!foundSafeGoal && (safeGoal || residual < anchorError)) {
             anchor = seed;
@@ -1305,7 +1497,8 @@ PlannedJointPath2D planJointPath2D(std::span<const Joint2D> joints,
         return output;
     }
     if (best.found()) return best;
-    output.failure = foundSafeGoal ? PlanningFailure2D::PathSearchExhausted :
+    output.failure = blockedApproach ? PlanningFailure2D::ApproachBlocked :
+                     foundSafeGoal ? PlanningFailure2D::PathSearchExhausted :
                      foundIKPose ? PlanningFailure2D::IKGoalsInCollision :
                                    PlanningFailure2D::IKSearchExhausted;
     return output;
@@ -1324,6 +1517,8 @@ const char* planningFailureMessage(PlanningFailure2D reason) noexcept {
     case PlanningFailure2D::UnsafeMotionStep: return "UNSAFE MOTION STEP";
     case PlanningFailure2D::IKSearchExhausted: return "IK SEARCH BUDGET EXHAUSTED";
     case PlanningFailure2D::IKGoalsInCollision: return "IK FOUND ONLY COLLIDING POSES";
+    case PlanningFailure2D::ToolPoseNeedsThreeJoints: return "POSE NEEDS AT LEAST 3 JOINTS";
+    case PlanningFailure2D::ApproachBlocked: return "NO CERTIFIED APPROACH";
     }
     return "UNKNOWN PLANNING STATUS";
 }
@@ -1343,6 +1538,8 @@ void PlannedMotion2D::reset() noexcept {
     hasTarget_ = false;
     failed_ = false;
     failure_ = PlanningFailure2D::None;
+    toolGoal_.reset();
+    approachStart_ = 0;
     stop_ = MotionStop2D::None;
     planAfterStop_ = false;
     brakeStart_ = brakeDuration_ = brakeElapsed_ = 0.0;
@@ -1354,6 +1551,8 @@ void PlannedMotion2D::usePlan(PlannedJointPath2D plan, math::Vec2 target) {
     hasTarget_ = true;
     failed_ = !plan.found();
     failure_ = plan.failure;
+    toolGoal_ = plan.toolGoal;
+    approachStart_ = plan.approachStart;
     path_ = std::move(plan.waypoints);
     endEffectorTrace_ = std::move(plan.endEffectorTrace);
     jointTraces_ = std::move(plan.jointTraces);
@@ -1423,7 +1622,19 @@ MotionStatus2D PlannedMotion2D::advance(std::span<Joint2D> joints,
         usePlan(planJointPath2D(joints, limits, target_, settings, obstacles), target_);
 
     MotionStatus2D status;
-    status.positionError = (target_ - forwardKinematics(joints).back()).length();
+    const auto updateError = [&] {
+        const auto positions = forwardKinematics(joints);
+        const auto position = toolGoal_ ? toolGoal_->frame.position : target_;
+        status.positionError = (position - positions.back()).length();
+        if (toolGoal_)
+            status.orientationError = std::abs(toolAngleError2D(
+                toolGoal_->frame.angle, toolFrame2D(positions).angle));
+    };
+    const auto goalReached = [&] {
+        return status.positionError <= settings.positionTolerance &&
+            (!toolGoal_ || status.orientationError <= toolGoal_->angleTolerance);
+    };
+    updateError();
     const auto blockStep = [&](PlanningFailure2D reason) {
         emergencyStop(joints);
         failed_ = true;
@@ -1443,7 +1654,14 @@ MotionStatus2D PlannedMotion2D::advance(std::span<Joint2D> joints,
 
     if (joints.size() != path_.front().size())
         throw std::invalid_argument("Plan joint count does not match the arm");
-    const auto current = SearchContext(joints, limits, settings, target_, obstacles);
+    SearchContext current(joints, limits, settings, target_, obstacles);
+    const bool hasApproach = toolGoal_ && toolGoal_->isApproach();
+    if (hasApproach && !settings.targetObject)
+        return blockStep(PlanningFailure2D::UnsafeMotionStep);
+    const auto approachAt = [&](std::size_t segment) -> const ToolGoal2D* {
+        current.protectTool = hasApproach && segment < approachStart_;
+        return hasApproach && !current.protectTool ? &*toolGoal_ : nullptr;
+    };
     const auto angles = current.angles();
     if (index_ <= 1 && segmentElapsed_ == 0.0 && trajectoryElapsed_ == 0.0 &&
         angles != path_.front())
@@ -1454,7 +1672,7 @@ MotionStatus2D PlannedMotion2D::advance(std::span<Joint2D> joints,
         (spline && trajectoryElapsed_ >= trajectoryDuration_)) {
         if (!current.valid(angles))
             return blockStep(PlanningFailure2D::UnsafeMotionStep);
-        status.reached = status.positionError <= settings.positionTolerance;
+        status.reached = goalReached();
         return status;
     }
 
@@ -1539,12 +1757,18 @@ MotionStatus2D PlannedMotion2D::advance(std::span<Joint2D> joints,
             next[j] = bezierValue(curve, to);
             proposed[j].angularVelocity = atEnd ? 0.0 : bezierValue(derivative(curve), to) * timeRate;
         }
-        safe = first != last || to > from || current.edge(angles, next);
+        const auto* initialApproach = approachAt(first);
+        safe = first != last || to > from ||
+            (initialApproach ? approachEdgeClear(current, angles, next, *initialApproach) :
+                               current.edge(angles, next));
         for (std::size_t k = first; safe && k <= last; ++k) {
             const double lo = k == first ? from : 0.0;
             const double hi = k == last ? to : 1.0;
-            if (hi > lo)
-                safe = splineArcClear(current, path_, splineTangents_, pathDistances_, k, lo, hi);
+            if (hi > lo) {
+                const auto* approach = approachAt(k);
+                safe = splineArcClear(current, path_, splineTangents_, pathDistances_,
+                                      k, lo, hi, approach);
+            }
         }
     } else {
         const double u = elapsed / nominalDuration;
@@ -1555,7 +1779,9 @@ MotionStatus2D PlannedMotion2D::advance(std::span<Joint2D> joints,
             next[j] = std::lerp(path_[index_ - 1][j], path_[index_][j], progress);
             proposed[j].angularVelocity = (path_[index_][j] - path_[index_ - 1][j]) * timeRate;
         }
-        safe = current.edge(angles, next);
+        const auto* approach = approachAt(index_ - 1);
+        safe = approach ? approachEdgeClear(current, angles, next, *approach) :
+                          current.edge(angles, next);
     }
 
     for (std::size_t j = 0; j < joints.size(); ++j) {
@@ -1576,8 +1802,8 @@ MotionStatus2D PlannedMotion2D::advance(std::span<Joint2D> joints,
         segmentElapsed_ = elapsed;
     }
     if (braking && (brakeComplete || atEnd)) stop_ = MotionStop2D::Controlled;
-    status.positionError = (target_ - forwardKinematics(joints).back()).length();
-    status.reached = finalPose && status.positionError <= settings.positionTolerance;
+    updateError();
+    status.reached = finalPose && goalReached();
     return status;
 }
 

@@ -17,7 +17,7 @@ struct TargetObject2D {
     double halfWidth{0.16};       // rectangle half width, metres
     double halfHeight{0.12};      // rectangle half height, metres
     double clearance{0.0};       // gap from the shaft surface to the object, metres
-    double toolLength{0.30};     // length of terminal link reserved for tool contact
+    double toolLength{0.30};     // terminal contact length, or zero to protect the whole link
 };
 
 [[nodiscard]] bool validTargetObject2D(const TargetObject2D& object) noexcept;

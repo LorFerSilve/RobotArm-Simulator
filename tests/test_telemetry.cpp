@@ -1,4 +1,5 @@
 #include "robotics/diagnostics/Telemetry2D.hpp"
+#include "robotics/kinematics/ForwardKinematics.hpp"
 #include "robotics/kinematics/Jacobian2D.hpp"
 
 #include <cmath>
@@ -17,6 +18,7 @@ using robotics::geometry::Obstacle2D;
 using robotics::kinematics::Joint2D;
 using robotics::kinematics::TargetObject2D;
 using robotics::kinematics::TargetShape2D;
+using robotics::kinematics::ToolTask2D;
 using robotics::kinematics::jacobianConditionNumber2D;
 using robotics::math::Vec2;
 
@@ -144,6 +146,27 @@ int main() {
                 loaded.at(2).plannerState == PlannerState2D::EmergencyStop,
                 "Replay must distinguish braking, controlled rest and emergency stop");
 
+        auto taskArm = joints;
+        taskArm.push_back({0.8, 0.45});
+        const ToolTask2D approach{0.75, 0.3, 0.02};
+        const Vec2 bodyCenter{1.4, 2.6};
+        TelemetryRecorder2D toolRecording;
+        toolRecording.record(0.0, taskArm, bodyCenter, PlannerState2D::Moving,
+                             scene, circleTarget, approach);
+        toolRecording.save(filename);
+        TelemetryRecorder2D restoredTool;
+        restoredTool.load(filename);
+        const auto& toolFrame = restoredTool.at(0);
+        const auto contact = robotics::kinematics::resolveToolGoal2D(
+            bodyCenter, approach, circleTarget).frame.position;
+        const double positionError = (contact - robotics::kinematics::forwardKinematics(taskArm).back()).length();
+        require(toolFrame.toolTask && toolFrame.toolTask->angle == approach.angle &&
+                toolFrame.toolTask->approachDistance == approach.approachDistance &&
+                toolFrame.toolTask->angleTolerance == approach.angleTolerance &&
+                toolFrame.target.x == bodyCenter.x && toolFrame.target.y == bodyCenter.y &&
+                toolFrame.cartesianError == positionError,
+                "Version 6 must preserve the approach task, body centre and contact error");
+
         {
             std::ofstream legacy(badFile);
             legacy << "RARM2D 2 1\n0 0 0 1 2 0\n1 0 0 0\n2 1 0 0\n";
@@ -172,6 +195,13 @@ int main() {
                 legacy.at(0).joints[0].linkRadius == 0.125,
                 "Version 4 keeps link radii and its original motion states");
         {
+            std::ofstream previous(badFile);
+            previous << "RARM2D 5 1\n0 0 0 9 2 0\n1 0 0 0 0.125\n2 1 0 0 0\nN\n";
+        }
+        legacy.load(badFile);
+        require(legacy.at(0).plannerState == PlannerState2D::EmergencyStop &&
+                !legacy.at(0).toolTask, "Version 5 must restore stop states with a position goal");
+        {
             std::ofstream invalid(badFile);
             invalid << "RARM2D 3 1\n0 0 0 1 2 0\n"
                        "1 0 0 0\n2 1 0 0\nB 0.2 0.1 0.15 0.02 2.1\n";
@@ -192,6 +222,17 @@ int main() {
         catch (const std::exception&) { rejected = true; }
         require(rejected && loaded.size() == 3,
                 "Invalid radii must leave the previous recording intact");
+
+        {
+            std::ofstream invalid(badFile);
+            invalid << "RARM2D 6 1\n0 1 1 2 3 0\n1 0 0 0 0\n2 -1 0 0 0\n1 1 0 0 0\nN\n"
+                       "T 0 -0.25 0.02\n";
+        }
+        rejected = false;
+        try { loaded.load(badFile); }
+        catch (const std::exception&) { rejected = true; }
+        require(rejected && loaded.size() == 3,
+                "Malformed tool goals must leave the previous recording intact");
 
         rejected = false;
         try {

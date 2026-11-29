@@ -89,6 +89,21 @@ int main() {
                 "Latest target was not preserved");
         require(!background.busy(), "Planner busy flag not cleared");
 
+        const std::vector<Joint2D> poseArm{{1.25, 0.3}, {0.75, -0.7}, {1.1, 0.8}};
+        auto poseLimits = limits;
+        poseLimits.push_back({0.16, pi - 0.56, 2.0, 6.0});
+        const auto pose = robotics::kinematics::toolFrame2D(
+            robotics::kinematics::forwardKinematics(poseArm));
+        robotics::kinematics::MotionSettings2D poseSettings;
+        poseSettings.toolTask = robotics::kinematics::ToolTask2D{pose.angle + 0.15};
+        const auto poseId = background.submit(poseArm, poseLimits, pose.position, poseSettings);
+        poseSettings.toolTask.reset();
+        const auto poseResult = waitForResult(background);
+        require(poseResult && poseResult->requestId == poseId && poseResult->error.empty() &&
+                poseResult->plan.toolGoal && poseResult->plan.waypoints.size() > 1 &&
+                poseResult->plan.terminalOrientationError <= poseResult->plan.toolGoal->angleTolerance,
+                "The worker must preserve the submitted orientation and plan beyond position-only arrival");
+
         (void)background.submit(arm, limits, {1.5, 1.5}, {});
         background.cancel();
         require(!background.busy() && !background.takeResult().has_value(),

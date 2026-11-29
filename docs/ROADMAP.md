@@ -132,9 +132,10 @@ milestones before generalizing spatial representations.
 
 #### 2D-D — End-effector pose and manipulation
 
-- [ ] Support orientation targets (x, y, theta) for robots with
-      sufficient degrees of freedom.
-- [ ] Model a tool contact frame and basic, meaningful approach tasks.
+- [x] Support tool-position and heading goals (x, y, theta) for arms with
+      at least three joints. Check both tolerances on arrival.
+- [x] Model the tip contact frame and plan a stand-off transit followed by
+      a certified heading-constrained approach to circular or rectangular targets.
 
 #### 2D-E — Validation and architecture hardening
 
@@ -165,8 +166,8 @@ milestones before generalizing spatial representations.
 - [x] **Target-object continuous safety on linear edges:** protect the
       shaft against circles and rectangles, including retreat from existing
       contact and rejection of re-entry. The legacy radius uses sampled checks.
-- [ ] **Approach direction:** define the desired tool-facing orientation
-      when orientation/pose targets are added in 2D-D.
+- [x] **Approach direction:** choose the desired tool heading and approach
+      distance. Protect the whole tool before the stand-off waypoint.
 - [x] **Target-under-arm recovery (initial implementation):** multi-start IK
       can search through virtual configurations without requiring its internal
       iterations to be target-clear; a real planned route may safely retreat

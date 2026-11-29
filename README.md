@@ -9,7 +9,7 @@ A modular C++20 robotic arm simulator featuring custom kinematics, Jacobian-base
 - Analytic 2 x N Jacobian, Cartesian end-effector velocity, and 2-joint determinant.
 - Custom damped least-squares inverse kinematics, velocity limiting, and target tolerance.
 - Collision-aware GUI motion: analytic two-link IK with a stable elbow branch, angular speed/acceleration caps, joint clearance, nonadjacent-link collision checks, and extra target-object/folding safeguards.
-- CLI frame telemetry and 29 automatic tests using CTest.
+- CLI frame telemetry and 30 automatic tests using CTest.
 - Interactive 2D GUI, using raylib **only** for display and input: target selection by mouse, real-time telemetry, pause/reset, grid and zoom.
 - **Configurable robot arm (Phase 1):** edit each link's length and radius, initial joint angle, rotation range, maximum speed and maximum acceleration for 2–6 joints in the GUI.
 
@@ -51,6 +51,7 @@ The GUI uses 60 Hz fixed-step simulation and a 60 FPS rendering target. Renderin
 | Input | Function |
 | --- | --- |
 | Left click/drag within the canvas | Brake the active motion and choose a target. The physical target moves on release, and planning starts from rest |
+| `SCENE` → `TARGET OBJECT` | Select a position, pose or approach task and set the tool heading |
 | `Space` | Freeze or resume the simulation clock and motion state |
 | `X` | Cancel the active goal and bring the arm to a controlled stop |
 | `E` | Hold the current pose immediately. Select a target or reset to resume motion |
@@ -80,6 +81,37 @@ step that was rejected or a manual emergency stop.
 - The end-effector Jacobian has two rows and N columns. For two joints only, its determinant can be evaluated.
 - Inverse kinematics uses `qdot = J^T (J J^T + lambda^2 I)^-1 * positionGain * (target - tip)`, followed by a uniform angular velocity limit.
 - The timestep is `1/60` simulated second; no dynamics or hardware control is implemented.
+
+## 2D-D — Tool pose and surface approaches
+
+In **SCENE → TARGET OBJECT**, choose a task and then click the canvas.
+Editing the task brakes any active motion and applies the settings to the
+next target selection.
+
+| Task | Click position | Completion |
+| --- | --- | --- |
+| **POSITION** | Desired tip position | Tip reaches the position tolerance |
+| **POSE** | Desired tip position | Tip position and tool heading reach their tolerances |
+| **APPROACH** | Centre of the target object | Tool reaches the near surface along the chosen heading |
+
+**POSE** and **APPROACH** require at least three joints. The tool frame
+origin is the centreline tip, with local +x pointing outward along the
+terminal link and +y pointing counterclockwise. Heading is measured from
+world +x. The canvas draws both the live and requested tool frames.
+
+An approach first plans to a stand-off point. During transit the entire
+tool is subject to the object clearance. The final leg follows a
+certified corridor to the circle or axis-aligned rectangle, holding the
+requested heading within tolerance. Only the terminal tool section may
+contact the target during that leg. An obstructed or uncertifiable
+approach is rejected. The GUI defaults are 5 mm position tolerance and
+1 degree heading tolerance.
+
+The C++ planner accepts these tasks through `MotionSettings2D::toolTask`.
+Its angle is in radians. An approach distance of zero requests a pose.
+A positive distance requests a surface approach to the configured solid
+target. `ToolTasks2D` covers position-only arrival, wrapped heading,
+surface contact with both shapes, and blocked approaches.
 
 ## Motion safety in the GUI
 
@@ -542,10 +574,10 @@ Press **EXIT** to leave replay mode; returning to the live simulator
 remains paused and requires **Space** to plan and resume. Replay never
 executes IK/RRT or changes live robot geometry.
 
-The `.rarm` file is a versioned, dependency-free text format. Version 5
-preserves the braking, controlled stop and emergency stop states along
-with per-link radii and target geometry. The reader also accepts versions
-2 through 4. Versions 2 and 3 use centreline links.
+The `.rarm` file is a versioned, dependency-free text format. Version 6
+preserves tool tasks with their original body centres, target geometry,
+link radii and stop states. The reader also accepts versions 2 through 5
+as position-goal recordings. Versions 2 and 3 use centreline links.
 A malformed file leaves the previous session intact. Git ignores the
 GUI's session file.
 

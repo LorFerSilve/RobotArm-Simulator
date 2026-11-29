@@ -220,7 +220,7 @@ bool validTargetObject2D(const TargetObject2D& object) noexcept {
            std::isfinite(object.halfWidth) && object.halfWidth > 0.0 &&
            std::isfinite(object.halfHeight) && object.halfHeight > 0.0 &&
            std::isfinite(object.clearance) && object.clearance >= 0.0 &&
-           std::isfinite(object.toolLength) && object.toolLength > 0.0;
+           std::isfinite(object.toolLength) && object.toolLength >= 0.0;
 }
 
 geometry::Obstacle2D targetBody2D(const TargetObject2D& object,

@@ -3,6 +3,7 @@
 #include "robotics/geometry/Obstacles2D.hpp"
 #include "robotics/kinematics/Joint2D.hpp"
 #include "robotics/kinematics/TargetObject2D.hpp"
+#include "robotics/kinematics/ToolTask2D.hpp"
 #include "robotics/math/Vec2.hpp"
 
 #include <cstddef>
@@ -31,6 +32,7 @@ struct TelemetryFrame2D {
     double jacobianCondition{};               // +infinity = singular
     PlannerState2D plannerState{PlannerState2D::Idle};
     std::optional<kinematics::TargetObject2D> targetObject;
+    std::optional<kinematics::ToolTask2D> toolTask;
 };
 
 // Bounded, deterministic diagnostic recording. No raylib dependencies.
@@ -51,6 +53,13 @@ public:
                 PlannerState2D state,
                 std::span<const geometry::Obstacle2D> obstacles,
                 const std::optional<kinematics::TargetObject2D>& targetObject);
+    void record(double time,
+                std::span<const kinematics::Joint2D> joints,
+                math::Vec2 target,
+                PlannerState2D state,
+                std::span<const geometry::Obstacle2D> obstacles,
+                const std::optional<kinematics::TargetObject2D>& targetObject,
+                const std::optional<kinematics::ToolTask2D>& toolTask);
 
     void clear() noexcept { frames_.clear(); }
     [[nodiscard]] bool empty() const noexcept { return frames_.empty(); }

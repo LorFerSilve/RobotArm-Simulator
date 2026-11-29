@@ -22,7 +22,9 @@ enum class PlanningFailure2D {
     MotionLimitExceeded,
     UnsafeMotionStep,
     IKSearchExhausted,
-    IKGoalsInCollision
+    IKGoalsInCollision,
+    ToolPoseNeedsThreeJoints,
+    ApproachBlocked
 };
 
 [[nodiscard]] const char* planningFailureMessage(PlanningFailure2D reason) noexcept;
@@ -46,6 +48,9 @@ struct PlannedJointPath2D {
     // Intermediate joint traces sampled at the same times as the tool trace.
     std::vector<std::vector<math::Vec2>> jointTraces;
     PlanningFailure2D failure{PlanningFailure2D::None};
+    std::optional<ToolGoal2D> toolGoal;
+    std::size_t approachStart{}; // waypoint where protected transit ends
+    double terminalOrientationError{};
 
     [[nodiscard]] bool found() const noexcept { return !waypoints.empty(); }
 };
@@ -129,6 +134,8 @@ private:
     bool hasTarget_{};
     bool failed_{};
     PlanningFailure2D failure_{PlanningFailure2D::None};
+    std::optional<ToolGoal2D> toolGoal_;
+    std::size_t approachStart_{};
     MotionStop2D stop_{MotionStop2D::None};
     bool planAfterStop_{};
     double brakeStart_{};

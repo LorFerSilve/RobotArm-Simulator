@@ -2,6 +2,7 @@
 
 #include "robotics/kinematics/Joint2D.hpp"
 #include "robotics/kinematics/TargetObject2D.hpp"
+#include "robotics/kinematics/ToolTask2D.hpp"
 #include "robotics/math/Vec2.hpp"
 
 #include <optional>
@@ -23,6 +24,8 @@ struct MotionSettings2D {
     // Explicit target geometry and physical terminal tool section. When
     // omitted, existing targetClearance behavior is preserved for legacy APIs.
     std::optional<TargetObject2D> targetObject{};
+    // Optional heading and surface-approach constraint for path planning.
+    std::optional<ToolTask2D> toolTask{};
 };
 
 // Per-joint constraints. The shoulder may rotate through zero. Planning
@@ -40,6 +43,7 @@ struct MotionStatus2D {
     bool blocked{};  // cannot take a safe step toward target
     bool constrained{}; // collision/joint constraints reduced the commanded step
     bool outOfReach{};
+    double orientationError{}; // absolute wrapped error in radians for pose tasks
 };
 
 // One collision-checked, acceleration-limited fixed timestep. Mutates the arm.

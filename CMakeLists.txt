@@ -21,6 +21,7 @@ add_library(robotics_core STATIC
     src/AsyncPlanner2D.cpp
     src/Telemetry2D.cpp
     src/SweptCollision2D.cpp
+    src/ToolTask2D.cpp
 )
 
 find_package(Threads REQUIRED)
@@ -174,3 +175,7 @@ add_test(NAME RobustPlanning2D COMMAND test_robust_planning)
 add_executable(test_motion_transitions tests/test_motion_transitions.cpp)
 target_link_libraries(test_motion_transitions PRIVATE robotics_core)
 add_test(NAME MotionTransitions2D COMMAND test_motion_transitions)
+
+add_executable(test_tool_tasks tests/test_tool_tasks.cpp)
+target_link_libraries(test_tool_tasks PRIVATE robotics_core)
+add_test(NAME ToolTasks2D COMMAND test_tool_tasks)

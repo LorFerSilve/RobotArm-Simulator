@@ -52,6 +52,15 @@ void TelemetryRecorder2D::record(
     math::Vec2 target, PlannerState2D state,
     std::span<const geometry::Obstacle2D> obstacles,
     const std::optional<kinematics::TargetObject2D>& targetObject) {
+    record(time, joints, target, state, obstacles, targetObject, std::nullopt);
+}
+
+void TelemetryRecorder2D::record(
+    double time, std::span<const kinematics::Joint2D> joints,
+    math::Vec2 target, PlannerState2D state,
+    std::span<const geometry::Obstacle2D> obstacles,
+    const std::optional<kinematics::TargetObject2D>& targetObject,
+    const std::optional<kinematics::ToolTask2D>& toolTask) {
     if (!std::isfinite(time) || !std::isfinite(target.x) ||
         !std::isfinite(target.y) || !validState(state) ||
         joints.size() < 2 ||
@@ -61,6 +70,10 @@ void TelemetryRecorder2D::record(
     if (targetObject && (!kinematics::validTargetObject2D(*targetObject) ||
                          targetObject->toolLength >= joints.back().length))
         throw std::invalid_argument("Invalid recorded target geometry");
+    if (toolTask && joints.size() < 3)
+        throw std::invalid_argument("A recorded pose task requires at least three joints");
+    const auto toolPosition = toolTask ?
+        kinematics::resolveToolGoal2D(target, *toolTask, targetObject).frame.position : target;
     for (const auto& obstacle : obstacles)
         if (!geometry::validObstacle(obstacle))
             throw std::invalid_argument("Invalid recorded obstacle");
@@ -80,10 +93,11 @@ void TelemetryRecorder2D::record(
     frame.time = time;
     frame.target = target;
     frame.targetObject = targetObject;
+    frame.toolTask = toolTask;
     frame.plannerState = state;
     frame.joints.assign(joints.begin(), joints.end());
     frame.obstacles.assign(obstacles.begin(), obstacles.end());
-    frame.cartesianError = (target - points.back()).length();
+    frame.cartesianError = (toolPosition - points.back()).length();
     frame.jacobianCondition = kinematics::jacobianConditionNumber2D(columns);
     if (!std::isfinite(frame.cartesianError))
         throw std::overflow_error("Cartesian error overflow");
@@ -108,7 +122,7 @@ void TelemetryRecorder2D::record(
 void TelemetryRecorder2D::save(const std::string& path) const {
     std::ofstream out(path, std::ios::trunc);
     if (!out) throw std::runtime_error("Could not open telemetry file for writing");
-    out << std::setprecision(17) << "RARM2D 5 " << frames_.size() << '\n';
+    out << std::setprecision(17) << "RARM2D 6 " << frames_.size() << '\n';
     for (const auto& frame : frames_) {
         out << frame.time << ' ' << frame.target.x << ' ' << frame.target.y
             << ' ' << static_cast<int>(frame.plannerState)
@@ -137,6 +151,11 @@ void TelemetryRecorder2D::save(const std::string& path) const {
         } else {
             out << "N\n";
         }
+        if (const auto& task = frame.toolTask)
+            out << "T " << task->angle << ' ' << task->approachDistance << ' '
+                << task->angleTolerance << '\n';
+        else
+            out << "N\n";
     }
     if (!out) throw std::runtime_error("Could not write telemetry file");
 }
@@ -149,7 +168,7 @@ void TelemetryRecorder2D::load(const std::string& path) {
     int version = 0;
     std::size_t count = 0;
     if (!(in >> magic >> version >> count) ||
-        magic != "RARM2D" || version < 2 || version > 5 || count > capacity_)
+        magic != "RARM2D" || version < 2 || version > 6 || count > capacity_)
         throw std::runtime_error("Unsupported or oversized telemetry file");
 
     const auto lastState = version >= 5 ? PlannerState2D::EmergencyStop : PlannerState2D::NoPath;
@@ -212,8 +231,19 @@ void TelemetryRecorder2D::load(const std::string& path) {
                     throw std::runtime_error("Malformed telemetry target geometry");
             }
         }
+        std::optional<kinematics::ToolTask2D> toolTask;
+        if (version >= 6) {
+            char kind = 0;
+            if (!(in >> kind) || (kind != 'N' && kind != 'T'))
+                throw std::runtime_error("Malformed telemetry tool task");
+            if (kind == 'T') {
+                auto& task = toolTask.emplace();
+                if (!(in >> task.angle >> task.approachDistance >> task.angleTolerance))
+                    throw std::runtime_error("Malformed telemetry tool pose");
+            }
+        }
         parsed.record(time, joints, target, static_cast<PlannerState2D>(state),
-                      obstacles, targetObject);
+                      obstacles, targetObject, toolTask);
         parsed.frames_.back().angularAccelerations =
             std::move(accelerations);
     }
