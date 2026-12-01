@@ -142,8 +142,9 @@ milestones before generalizing spatial representations.
 - [x] Capture full replayable **planning scenarios**, including all joint
       limits, motion settings and scene state (beyond GUI-frame replay).
 - [x] Add deterministic safety/property regressions for new features.
-- [ ] Split existing planner/GUI modules only if the next change
-      meaningfully benefits from clearer responsibilities.
+- [x] Review planner and GUI module boundaries for the next change.
+      The RRT growth-budget work fits within the existing planner boundary.
+      [2D-E architecture decision](ENGINE_AUDIT.md#2d-e-architecture-decision)
 
 ### Phase 5 — 3D robot kinematics
 
@@ -248,8 +249,9 @@ milestones before generalizing spatial representations.
       batch queries.
 - [ ] Collect apples-to-apples Release-mode p50/p95 planning timings and
       allocation counts before any major data-structure redesign.
-- [ ] Consider separate trajectory implementation and GUI editor modules
-      when their responsibilities next need substantial changes.
+
+Revisit trajectory and GUI editor extraction when a concrete change
+benefits from a separate module. [2D-E architecture decision](ENGINE_AUDIT.md#2d-e-architecture-decision)
 
 ## Acceptance tests for future changes
 

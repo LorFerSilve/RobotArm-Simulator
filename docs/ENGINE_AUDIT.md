@@ -50,6 +50,24 @@ percentage improvement. CTest is a correctness gate, not a microbenchmark.
   swept-volume safety. Retain the continuous-collision-detection roadmap
   item and extend adversarial cases as they are found.
 
+### 2D-E architecture decision
+
+The open RRT growth-budget item can be implemented in `connectPath()`
+and the search loops in `planJointPath2D()`. The GUI worker and CLI
+scenario replay already call this planner through `PlanningScenario2D`.
+The existing module boundaries fit that work.
+
+Trajectory preparation and `PlannedMotion2D` both call `splineArcClear()`
+with a scene context for joint limits, obstacles and target-shaft
+clearance. Extracting the follower would also require a shared home for
+those helpers. Revisit a trajectory module when a feature benefits from
+moving the existing trajectory code and its shared checks together.
+Revisit a GUI editor module when a concrete editor change benefits from
+that boundary.
+
+The first Phase 5 item can introduce spatial math and forward kinematics
+alongside the planar types.
+
 ## SOLID and GRASP interpretation
 
 | Principle | Observation | Recommended action |
