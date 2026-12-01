@@ -16,6 +16,7 @@ add_library(robotics_core STATIC
     src/InverseKinematics2D.cpp
     src/SmoothMotion2D.cpp
     src/PathPlanning2D.cpp
+    src/PlanningScenario2D.cpp
     src/RobotConfiguration2D.cpp
     src/Obstacles2D.cpp
     src/AsyncPlanner2D.cpp
@@ -179,3 +180,9 @@ add_test(NAME MotionTransitions2D COMMAND test_motion_transitions)
 add_executable(test_tool_tasks tests/test_tool_tasks.cpp)
 target_link_libraries(test_tool_tasks PRIVATE robotics_core)
 add_test(NAME ToolTasks2D COMMAND test_tool_tasks)
+
+add_executable(test_planning_scenario tests/test_planning_scenario.cpp)
+target_link_libraries(test_planning_scenario PRIVATE robotics_core)
+add_test(NAME PlanningScenario2D COMMAND test_planning_scenario)
+add_test(NAME PlanningScenarioCLI COMMAND robot_cli plan
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/position-goal.rarmplan")

@@ -139,7 +139,7 @@ milestones before generalizing spatial representations.
 
 #### 2D-E — Validation and architecture hardening
 
-- [ ] Capture full replayable **planning scenarios**, including all joint
+- [x] Capture full replayable **planning scenarios**, including all joint
       limits, motion settings and scene state (beyond GUI-frame replay).
 - [ ] Add deterministic safety/property regressions for new features.
 - [ ] Split existing planner/GUI modules only if the next change

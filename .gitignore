@@ -23,3 +23,5 @@ CMakeUserPresets.json
 
 # Local diagnostic capture (exported by the GUI)
 robotarm-session.rarm
+robotarm-scenario.rarmplan
+robotarm-scenario.rarmplan.tmp-*/

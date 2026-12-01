@@ -2,6 +2,7 @@
 #include "robotics/kinematics/SmoothMotion2D.hpp"
 #include "robotics/kinematics/PathPlanning2D.hpp"
 #include "robotics/kinematics/AsyncPlanner2D.hpp"
+#include "robotics/kinematics/PlanningScenario2D.hpp"
 #include "robotics/kinematics/RobotConfiguration2D.hpp"
 #include "robotics/kinematics/Jacobian2D.hpp"
 #include "robotics/diagnostics/Telemetry2D.hpp"
@@ -26,10 +27,12 @@ namespace {
 
 using robotics::kinematics::Joint2D;
 using robotics::kinematics::MotionStop2D;
+using robotics::kinematics::PlanningScenario2D;
 using robotics::kinematics::ToolFrame2D;
 using robotics::kinematics::ToolGoal2D;
 using robotics::kinematics::ToolTask2D;
 using robotics::kinematics::resolveToolGoal2D;
+using robotics::kinematics::savePlanningScenario2D;
 using robotics::kinematics::toolAngleError2D;
 using robotics::kinematics::toolFrame2D;
 using robotics::math::Vec2;
@@ -62,6 +65,7 @@ using robotics::kinematics::toolContactStart2D;
 constexpr double degToRad = std::numbers::pi / 180.0;
 constexpr std::size_t maxGuiJoints = 6;
 constexpr const char* sessionFile = "robotarm-session.rarm";
+constexpr const char* scenarioFile = "robotarm-scenario.rarmplan";
 
 JointDefinition2D makeNewLink(bool positiveBranch) {
     const double margin = 0.16;
@@ -761,6 +765,7 @@ void drawTelemetryGraph(int x, int y, int w, int h,
 // GUI-only diagnostics. The recorder and file format are implemented in the
 // core library; the view does not change physics, collisions or planning.
 void drawAnalysisPanel(int panelX, int height, TelemetryRecorder2D& recorder,
+                       const std::optional<PlanningScenario2D>& lastScenario,
                        std::size_t& selectedJoint, PlotMetric& metric,
                        bool& replayActive, bool& replayPlaying,
                        std::size_t& replayIndex, std::string& feedback,
@@ -847,11 +852,16 @@ void drawAnalysisPanel(int panelX, int height, TelemetryRecorder2D& recorder,
         replayPlaying = false;
     }
     y += 43;
+    if (button(left, y, 306, 32, "SAVE SCENARIO", mouse, click,
+               lastScenario.has_value())) {
+        try {
+            savePlanningScenario2D(scenarioFile, *lastScenario);
+            feedback = "Saved robotarm-scenario.rarmplan";
+        } catch (const std::exception& e) { feedback = e.what(); }
+    }
+    y += 43;
     if (!feedback.empty())
         DrawText(feedback.substr(0, 40).c_str(), left, y, 12, muted);
-    y += 20;
-    DrawText("Replays recorded states, not a new IK plan.",
-             left, y, 12, muted);
 }
 
 void drawSidebar(int screenWidth, int height, const std::vector<Joint2D>& joints,
@@ -986,6 +996,7 @@ int main() {
     MotionStatus2D motionState{};
     PlannedMotion2D plannedMotion;
     AsyncPlanner2D asyncPlanner;
+    std::optional<PlanningScenario2D> lastScenario;
     std::string planningError;
     bool pendingPlan = true;
     bool draggingTarget = false;
@@ -1177,8 +1188,9 @@ int main() {
                     plannedMotion.stopState() != MotionStop2D::Braking) {
                     plannedMotion.reset();
                     planningError.clear();
-                    (void)asyncPlanner.submit(joints, robot.limits, target,
-                                              motionSettings, obstacles);
+                    lastScenario = PlanningScenario2D{
+                        joints, robot.limits, target, motionSettings, obstacles};
+                    (void)asyncPlanner.submit(*lastScenario);
                     pendingPlan = false;
                 }
                 if (auto result = asyncPlanner.takeResult()) {
@@ -1385,8 +1397,8 @@ int main() {
             }
         } else if (activeTab == 3) {
             const bool wasReplaying = replayActive;
-            drawAnalysisPanel(panelX, height, recorder, analysisJoint, plotMetric,
-                              replayActive, replayPlaying, replayIndex,
+            drawAnalysisPanel(panelX, height, recorder, lastScenario,
+                              analysisJoint, plotMetric, replayActive, replayPlaying, replayIndex,
                               analysisFeedback, cursor, click);
             if (wasReplaying != replayActive) {
                 // Replaying is read-only; entering/leaving invalidates the

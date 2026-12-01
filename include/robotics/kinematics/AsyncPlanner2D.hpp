@@ -1,6 +1,6 @@
 #pragma once
 
-#include "robotics/kinematics/PathPlanning2D.hpp"
+#include "robotics/kinematics/PlanningScenario2D.hpp"
 
 #include <condition_variable>
 #include <cstdint>
@@ -9,7 +9,6 @@
 #include <stop_token>
 #include <string>
 #include <thread>
-#include <vector>
 
 namespace robotics::kinematics {
 
@@ -37,6 +36,7 @@ public:
         math::Vec2 target,
         const MotionSettings2D& settings,
         std::span<const geometry::Obstacle2D> obstacles = {});
+    [[nodiscard]] std::uint64_t submit(PlanningScenario2D scenario);
 
     void cancel();
     [[nodiscard]] bool busy() const;
@@ -45,11 +45,7 @@ public:
 private:
     struct Request {
         std::uint64_t id;
-        std::vector<Joint2D> joints;
-        std::vector<JointLimits2D> limits;
-        math::Vec2 target;
-        MotionSettings2D settings;
-        std::vector<geometry::Obstacle2D> obstacles;
+        PlanningScenario2D scenario;
         std::stop_token stop;
     };
 

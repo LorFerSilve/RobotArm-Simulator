@@ -1,11 +1,13 @@
 #include "robotics/kinematics/ForwardKinematics.hpp"
 #include "robotics/kinematics/InverseKinematics2D.hpp"
 #include "robotics/kinematics/Jacobian2D.hpp"
+#include "robotics/kinematics/PlanningScenario2D.hpp"
 #include "robotics/simulation/Simulation2D.hpp"
 
 #include <charconv>
 #include <cstddef>
 #include <cmath>
+#include <exception>
 #include <iomanip>
 #include <iostream>
 #include <numbers>
@@ -22,7 +24,8 @@ constexpr double radToDeg = 180.0 / std::numbers::pi;
 void usage() {
     std::cerr << "Usage:\n"
               << "  robot_cli [steps: 0..10000]              (constant joint speeds)\n"
-              << "  robot_cli ik <x> <y> [steps: 0..10000]  (target in metres)\n";
+              << "  robot_cli ik <x> <y> [steps: 0..10000]  (target in metres)\n"
+              << "  robot_cli plan <scenario.rarmplan>     (re-run joint-space planning)\n";
 }
 
 bool parseSteps(std::string_view text, std::size_t& steps) {
@@ -39,6 +42,31 @@ bool parseCoordinate(std::string_view text, double& coordinate) {
            std::isfinite(coordinate);
 }
 
+int replanScenario(const char* filename) {
+    using robotics::kinematics::loadPlanningScenario2D;
+    using robotics::kinematics::planJointPath2D;
+    using robotics::kinematics::planningFailureMessage;
+
+    try {
+        const auto plan = planJointPath2D(loadPlanningScenario2D(filename));
+        if (!plan.found()) {
+            std::cerr << planningFailureMessage(plan.failure) << '\n';
+            return 1;
+        }
+
+        std::cout << "Path found\n"
+                  << plan.waypoints.size() << " waypoints\n"
+                  << "Position error " << plan.terminalError << " m\n"
+                  << "Trajectory duration " << plan.trajectoryDuration << " s\n";
+        if (plan.toolGoal)
+            std::cout << "Orientation error " << plan.terminalOrientationError << " rad\n";
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << filename << ": " << error.what() << '\n';
+        return 2;
+    }
+}
+
 } // namespace
 
 int main(int argc, char* argv[]) {
@@ -50,6 +78,14 @@ int main(int argc, char* argv[]) {
     using robotics::kinematics::jacobianDeterminant2D;
     using robotics::math::Vec2;
     using robotics::simulation::advanceJoints;
+
+    if (argc >= 2 && std::string_view{argv[1]} == "plan") {
+        if (argc != 3) {
+            usage();
+            return 2;
+        }
+        return replanScenario(argv[2]);
+    }
 
     const bool ikMode = argc >= 2 && std::string_view{argv[1]} == "ik";
     std::size_t steps = ikMode ? 300 : 10;

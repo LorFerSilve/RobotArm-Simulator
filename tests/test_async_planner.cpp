@@ -18,6 +18,7 @@ using robotics::kinematics::AsyncPlanResult2D;
 using robotics::kinematics::Joint2D;
 using robotics::kinematics::JointLimits2D;
 using robotics::kinematics::PlanningFailure2D;
+using robotics::kinematics::PlanningScenario2D;
 using robotics::kinematics::planJointPath2D;
 
 void require(bool ok, const char* reason) {
@@ -94,10 +95,10 @@ int main() {
         poseLimits.push_back({0.16, pi - 0.56, 2.0, 6.0});
         const auto pose = robotics::kinematics::toolFrame2D(
             robotics::kinematics::forwardKinematics(poseArm));
-        robotics::kinematics::MotionSettings2D poseSettings;
-        poseSettings.toolTask = robotics::kinematics::ToolTask2D{pose.angle + 0.15};
-        const auto poseId = background.submit(poseArm, poseLimits, pose.position, poseSettings);
-        poseSettings.toolTask.reset();
+        PlanningScenario2D scenario{poseArm, poseLimits, pose.position, {}, {}};
+        scenario.settings.toolTask = robotics::kinematics::ToolTask2D{pose.angle + 0.15};
+        const auto poseId = background.submit(scenario);
+        scenario.settings.toolTask.reset();
         const auto poseResult = waitForResult(background);
         require(poseResult && poseResult->requestId == poseId && poseResult->error.empty() &&
                 poseResult->plan.toolGoal && poseResult->plan.waypoints.size() > 1 &&

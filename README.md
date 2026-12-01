@@ -9,7 +9,7 @@ A modular C++20 robotic arm simulator featuring custom kinematics, Jacobian-base
 - Analytic 2 x N Jacobian, Cartesian end-effector velocity, and 2-joint determinant.
 - Custom damped least-squares inverse kinematics, velocity limiting, and target tolerance.
 - Collision-aware GUI motion: analytic two-link IK with a stable elbow branch, angular speed/acceleration caps, joint clearance, nonadjacent-link collision checks, and extra target-object/folding safeguards.
-- CLI frame telemetry and 30 automatic tests using CTest.
+- CLI frame telemetry, planning-scenario replay and 32 automatic tests using CTest.
 - Interactive 2D GUI, using raylib **only** for display and input: target selection by mouse, real-time telemetry, pause/reset, grid and zoom.
 - **Configurable robot arm (Phase 1):** edit each link's length and radius, initial joint angle, rotation range, maximum speed and maximum acceleration for 2–6 joints in the GUI.
 
@@ -587,6 +587,28 @@ obstacle preservation and malformed-file rejection. The existing
 `TrajectoryPreview2D` test additionally checks intermediate joint
 traces and predicted final joint angles. The full release motion suite
 remains part of CI.
+
+## 2D-E — Reproduce a planning request
+
+Select **ANALYZE → SAVE SCENARIO** to export the most recent request sent
+to the planner, including requests that did not find a path. The capture
+starts at the pose submitted to the planner, after any required braking.
+It includes joint state and limits, motion settings, target geometry,
+the tool task and the obstacle layout. Each export replaces
+`robotarm-scenario.rarmplan` in the program's working directory.
+
+Load that file with the CLI to compute a new plan using the same planner:
+
+```powershell
+.\build\Release\robot_cli.exe plan robotarm-scenario.rarmplan
+```
+
+The CLI reports the waypoint count, final error and trajectory duration or
+the reason planning failed. Exit code 0 means a path was found, 1 means no path
+was found, and 2 indicates invalid arguments, an unreadable file or invalid
+planning inputs.
+The versioned text file preserves full precision for replanning with the same
+build. Use **SAVE SESSION** for frame-by-frame playback.
 
 ## New 2D roadmap — 2D-A, Geometry & Collision Safety (first milestone)
 
