@@ -6,11 +6,12 @@ A modular C++20 robotic arm simulator featuring custom kinematics, Jacobian-base
 
 - Planar forward kinematics for any number of revolute joints.
 - Spatial forward and inverse kinematics for serial revolute chains in the C++ core.
+- Spatial capsule collision checks and joint-space planning against static spheres and boxes.
 - Fixed-timestep joint simulation using joint velocities.
 - Analytic 2 x N Jacobian, Cartesian end-effector velocity, and 2-joint determinant.
 - Custom damped least-squares inverse kinematics, velocity limiting, and target tolerance.
 - Collision-aware GUI motion: analytic two-link IK with a stable elbow branch, angular speed/acceleration caps, joint clearance, nonadjacent-link collision checks, and extra target-object/folding safeguards.
-- CLI frame telemetry, planning-scenario replay and 37 automatic tests using CTest.
+- CLI frame telemetry, planning-scenario replay and 39 automatic tests using CTest.
 - Interactive 2D GUI, using raylib **only** for display and input: target selection by mouse, real-time telemetry, pause/reset, grid and zoom.
 - **Configurable robot arm (Phase 1):** edit each link's length and radius, initial joint angle, rotation range, maximum speed and maximum acceleration for 2–6 joints in the GUI.
 
@@ -166,6 +167,58 @@ const auto result = solvePoseIK3D(wrist, target);
 `SpatialMath3D` covers small rotations and half-turns.
 `InverseKinematics3D` covers spatial position and pose targets,
 rank-deficient arms, and explicit outcomes on stalled or bounded solves.
+
+## Phase 5 — Spatial collision detection and planning
+
+`CollisionScene3D` holds static world-space spheres and axis-aligned boxes.
+Each link is a capsule between consecutive forward-kinematics frame origins.
+Supply one radius per link in base-to-tool order, or leave the list empty
+for centrelines. The scene and self clearances add to these radii.
+Self-collision checks pairs of nonadjacent links. Links joined through
+coincident wrist axes count as neighbours.
+
+`armClear3D()` checks a configuration. `sweptArmClear3D()` checks a
+continuous linear interpolation of joint angles. It bounds capsule motion
+on each interval and subdivides where clearance needs a tighter bound.
+Contact and intervals that exhaust the subdivision budget are rejected.
+
+`planJointPath3D()` accepts joint angles. `planPositionPath3D()` and
+`planPosePath3D()` generate candidate configurations with bounded IK.
+All three accept inclusive joint limits. An equal minimum and maximum
+locks a joint. The planner tries a direct edge, then uses a bounded
+RRT-Connect search for a detour. The returned joint-space waypoints use
+linear interpolation, with each edge checked by the sweep certificate.
+Failure or cancellation returns an empty path and a status.
+
+The following C++ example plans a tilt around a sphere blocking the direct
+rotation.
+
+```cpp
+#include "robotics/kinematics/PathPlanning3D.hpp"
+
+#include <array>
+
+using robotics::geometry::Sphere3D;
+using robotics::kinematics::CollisionScene3D;
+using robotics::kinematics::Joint3D;
+using robotics::kinematics::JointLimits3D;
+using robotics::kinematics::planJointPath3D;
+using robotics::math::Transform3D;
+
+const std::array arm{
+    Joint3D{{0.0, 0.0, 1.0}, -0.75},
+    Joint3D{{0.0, 1.0, 0.0}, 0.0, Transform3D::fromTranslation({2.0, 0.0, 0.0})}
+};
+const std::array limits{JointLimits3D{-1.0, 1.0}, JointLimits3D{0.0, 0.9}};
+const std::array goal{0.75, 0.0};
+const CollisionScene3D scene{.obstacles = {Sphere3D{{1.3, 0.0, 0.0}, 0.3}},
+                             .linkRadii = {0.05, 0.06}, .obstacleClearance = 0.01};
+const auto route = planJointPath3D(arm, limits, goal, scene);
+```
+
+`Collision3D` covers grazing contact, box corners, skew self-collision
+and narrow contacts between sampled poses. `PathPlanning3D` checks
+spatial detours, position and pose targets, joint limits and failure status.
 
 ## 2D-D — Tool pose and surface approaches
 

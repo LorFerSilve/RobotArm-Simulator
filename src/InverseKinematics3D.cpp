@@ -1,5 +1,7 @@
 #include "robotics/kinematics/InverseKinematics3D.hpp"
 
+#include "BoundedIK3D.hpp"
+
 #include "robotics/kinematics/ForwardKinematics3D.hpp"
 #include "robotics/kinematics/Jacobian3D.hpp"
 
@@ -139,8 +141,12 @@ double dampedStep(std::span<const JacobianColumn3D> jacobian, const PoseError& e
     return peak;
 }
 
-IKResult3D solve(std::span<const Joint3D> joints, Vec3 target, const Transform3D* orientation,
-                 const IKSettings3D& settings, const Transform3D& base) {
+} // namespace
+
+IKResult3D detail::solveIK3D(std::span<const Joint3D> joints, Vec3 target,
+                            const Transform3D* orientation, const IKSettings3D& settings,
+                            const Transform3D& base, std::span<const JointLimits3D> limits,
+                            std::stop_token cancellation) {
     if (joints.empty() || !target.isFinite() || !positiveFinite(settings.positionTolerance) ||
         !positiveFinite(settings.damping) || !positiveFinite(settings.maxJointStep) ||
         settings.maxIterations == 0 ||
@@ -164,9 +170,24 @@ IKResult3D solve(std::span<const Joint3D> joints, Vec3 target, const Transform3D
     result.status = IKStatus3D::IterationLimit;
     std::vector<double> step(joints.size());
 
-    while (result.iterations < settings.maxIterations && !withinTolerance(error)) {
-        const auto jacobian = endEffectorJacobian3D(trialArm, frames);
-        const double peak = dampedStep(jacobian, error, weight, settings.damping, rows, step);
+    while (result.iterations < settings.maxIterations && !withinTolerance(error) &&
+           !cancellation.stop_requested()) {
+        auto jacobian = endEffectorJacobian3D(trialArm, frames);
+        for (std::size_t i = 0; i < limits.size(); ++i)
+            if (limits[i].minAngle == limits[i].maxAngle) jacobian[i] = {};
+        double peak = dampedStep(jacobian, error, weight, settings.damping, rows, step);
+        while (!limits.empty() && peak > 0.0 && !cancellation.stop_requested()) {
+            bool removed = false;
+            for (std::size_t i = 0; i < limits.size(); ++i) {
+                if ((result.angles[i] == limits[i].minAngle && step[i] < 0.0) ||
+                    (result.angles[i] == limits[i].maxAngle && step[i] > 0.0)) {
+                    jacobian[i] = {};
+                    removed = true;
+                }
+            }
+            if (!removed) break;
+            peak = dampedStep(jacobian, error, weight, settings.damping, rows, step);
+        }
         ++result.iterations;
         if (peak == 0.0) {
             result.status = IKStatus3D::Stalled;
@@ -174,9 +195,11 @@ IKResult3D solve(std::span<const Joint3D> joints, Vec3 target, const Transform3D
         }
         double scale = peak > settings.maxJointStep ? settings.maxJointStep / peak : 1.0;
         bool improved = false;
-        for (int attempt = 0; attempt < 12; ++attempt) {
+        for (int attempt = 0; attempt < 12 && !cancellation.stop_requested(); ++attempt) {
             for (std::size_t i = 0; i < trialArm.size(); ++i) {
-                trialArm[i].angle = result.angles[i] + scale * step[i];
+                const double angle = result.angles[i] + scale * step[i];
+                trialArm[i].angle = limits.empty() ? angle :
+                    std::clamp(angle, limits[i].minAngle, limits[i].maxAngle);
                 if (!std::isfinite(trialArm[i].angle))
                     throw std::overflow_error("Spatial IK joint angle is not finite");
             }
@@ -204,16 +227,14 @@ IKResult3D solve(std::span<const Joint3D> joints, Vec3 target, const Transform3D
     return result;
 }
 
-} // namespace
-
 IKResult3D solvePositionIK3D(std::span<const Joint3D> joints, Vec3 target,
                             const IKSettings3D& settings, const Transform3D& base) {
-    return solve(joints, target, nullptr, settings, base);
+    return detail::solveIK3D(joints, target, nullptr, settings, base, {}, {});
 }
 
 IKResult3D solvePoseIK3D(std::span<const Joint3D> joints, const Transform3D& target,
                         const IKSettings3D& settings, const Transform3D& base) {
-    return solve(joints, target.translation(), &target, settings, base);
+    return detail::solveIK3D(joints, target.translation(), &target, settings, base, {}, {});
 }
 
 } // namespace robotics::kinematics

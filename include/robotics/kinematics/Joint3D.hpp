@@ -10,4 +10,9 @@ struct Joint3D {
     math::Transform3D linkAtZero{}; // Child pose at zero rotation, with translation in metres.
 };
 
+struct JointLimits3D {
+    double minAngle{}; // Inclusive, radians.
+    double maxAngle{};
+};
+
 } // namespace robotics::kinematics

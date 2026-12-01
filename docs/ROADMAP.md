@@ -151,7 +151,8 @@ These milestones established the 2D baseline for Phase 5.
       [C++ API and frame conventions](../README.md#phase-5--spatial-forward-kinematics)
 - [x] Spatial Jacobians, orientation targets and 3D IK.
       [C++ API and solver conventions](../README.md#phase-5--spatial-jacobians-and-inverse-kinematics)
-- [ ] Extend collision detection and motion planning to 3D.
+- [x] Extend collision detection and motion planning to 3D.
+      [C++ scene and planning example](../README.md#phase-5--spatial-collision-detection-and-planning)
 
 ## Recent playtest safety fixes and remaining constraints
 

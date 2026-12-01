@@ -20,12 +20,15 @@ add_library(robotics_core STATIC
     src/InverseKinematics3D.cpp
     src/SmoothMotion2D.cpp
     src/PathPlanning2D.cpp
+    src/PathPlanning3D.cpp
     src/PlanningScenario2D.cpp
     src/RobotConfiguration2D.cpp
     src/Obstacles2D.cpp
+    src/Obstacles3D.cpp
     src/AsyncPlanner2D.cpp
     src/Telemetry2D.cpp
     src/SweptCollision2D.cpp
+    src/SweptCollision3D.cpp
     src/ToolTask2D.cpp
 )
 
@@ -211,3 +214,11 @@ add_test(NAME Jacobian3D COMMAND test_jacobian_3d)
 add_executable(test_inverse_kinematics_3d tests/test_inverse_kinematics_3d.cpp)
 target_link_libraries(test_inverse_kinematics_3d PRIVATE robotics_core)
 add_test(NAME InverseKinematics3D COMMAND test_inverse_kinematics_3d)
+
+add_executable(test_collision_3d tests/test_collision_3d.cpp)
+target_link_libraries(test_collision_3d PRIVATE robotics_core)
+add_test(NAME Collision3D COMMAND test_collision_3d)
+
+add_executable(test_path_planning_3d tests/test_path_planning_3d.cpp)
+target_link_libraries(test_path_planning_3d PRIVATE robotics_core)
+add_test(NAME PathPlanning3D COMMAND test_path_planning_3d)

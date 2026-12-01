@@ -1,5 +1,7 @@
 #include "robotics/kinematics/PathPlanning2D.hpp"
 
+#include "JointSpaceRrt.hpp"
+
 #include "robotics/kinematics/ForwardKinematics.hpp"
 #include "robotics/kinematics/Jacobian2D.hpp"
 #include "robotics/kinematics/SweptCollision2D.hpp"
@@ -17,11 +19,11 @@
 namespace robotics::kinematics {
 namespace {
 
-using Angles = std::vector<double>;
+using Angles = detail::JointAngles;
+using detail::distanceSquared;
 constexpr double pi = std::numbers::pi;
 constexpr double fullTurn = 2.0 * pi;
 constexpr double edgeResolution = 0.04; // maximum angular displacement per check
-constexpr double searchStep = 0.32;
 
 int boundedSampleCount(double estimate, int minimum, int maximum) {
     if (!std::isfinite(estimate)) return maximum;
@@ -242,13 +244,6 @@ struct SearchContext {
             settings.obstacleClearance, cancellation);
     }
 };
-
-double distanceSquared(const Angles& a, const Angles& b) {
-    double sum = 0.0;
-    for (std::size_t i = 0; i < a.size(); ++i)
-        sum += (a[i] - b[i]) * (a[i] - b[i]);
-    return sum;
-}
 
 // Virtual damped Jacobian refinement within the physical joint intervals.
 // The optional third row differentiates the sum of the relative angles.
@@ -476,102 +471,16 @@ std::optional<TwoLinkPose> twoLinkPose(const SearchContext& c, math::Vec2 target
     return true;
 }
 
-struct Node {
-    Angles q;
-    int parent;
-};
-
-[[nodiscard]] int nearest(const std::vector<Node>& tree, const Angles& q) {
-    double best = std::numeric_limits<double>::infinity();
-    int index = 0;
-    for (int i = 0; i < static_cast<int>(tree.size()); ++i) {
-        const double d = distanceSquared(tree[static_cast<std::size_t>(i)].q, q);
-        if (d < best) { best = d; index = i; }
-    }
-    return index;
-}
-
-[[nodiscard]] Angles steer(const Angles& from, const Angles& to) {
-    const double d = std::sqrt(distanceSquared(from, to));
-    if (d <= searchStep) return to;
-    const double scale = searchStep / d;
-    Angles next(from.size());
-    for (std::size_t i = 0; i < from.size(); ++i)
-        next[i] = std::lerp(from[i], to[i], scale);
-    return next;
-}
-
-// Returns the newly added node index, or -1 if blocked.
-int extend(std::vector<Node>& tree, const Angles& target, const SearchContext& c,
-           bool fromStart) {
-    const int index = nearest(tree, target);
-    const auto& from = tree[static_cast<std::size_t>(index)].q;
-    auto next = steer(from, target);
-    if (distanceSquared(from, next) < 1e-12) return -1;
-    // Goal branches are traversed in reverse. Only the actual start of a
-    // plan may supply existing target contact to the retreat rule.
-    const bool safe = fromStart ? c.edge(from, next) :
-                                 c.valid(next) && c.edge(next, from);
-    if (!safe) return -1;
-    tree.push_back({std::move(next), index});
-    return static_cast<int>(tree.size()) - 1;
-}
-
-[[nodiscard]] std::vector<Angles> trace(const std::vector<Node>& tree, int index) {
-    std::vector<Angles> result;
-    while (index >= 0) {
-        const auto& node = tree[static_cast<std::size_t>(index)];
-        result.push_back(node.q);
-        index = node.parent;
-    }
-    std::reverse(result.begin(), result.end());
-    return result;
-}
-
-// Bidirectional RRT-Connect in configuration space. Path only contains
-// collision-checked edges; deterministic seed makes regressions reproducible.
 [[nodiscard]] std::vector<Angles> connectPath(
     const SearchContext& c, const Angles& start, const Angles& goal, std::mt19937& rng) {
-    std::vector<Node> fromStart{{start, -1}};
-    std::vector<Node> fromGoal{{goal, -1}};
-    std::uniform_real_distribution<double> unit(0.0, 1.0);
-    for (int iter = 0; iter < 1800; ++iter) {
-        if (c.cancelled()) return {};
-        const bool forward = iter % 2 == 0;
-        auto& growing = forward ? fromStart : fromGoal;
-        auto& matching = forward ? fromGoal : fromStart;
-        Angles sample(start.size());
-        for (std::size_t i = 0; i < sample.size(); ++i) {
-            const auto [low, high] = c.angleRange(i);
-            sample[i] = std::lerp(low, high, unit(rng));
-        }
-        // An alternative search must start with a sampled branch. Starting
-        // with goal bias would immediately recreate the already-tested edge.
-        if (iter > 0 && iter % 9 == 0)
-            sample = forward ? goal : start;
-        const int grown = extend(growing, sample, c, forward);
-        if (grown < 0) continue;
-        const auto& destination = growing[static_cast<std::size_t>(grown)].q;
-        for (int k = 0; k < 80; ++k) {
-            if (c.cancelled()) return {};
-            const int newer = extend(matching, destination, c, !forward);
-            if (newer < 0) break;
-            const auto& endpoint = matching[static_cast<std::size_t>(newer)].q;
-            if (distanceSquared(endpoint, destination) < 1e-10) {
-                const auto& bridgeStart = forward ? destination : endpoint;
-                const auto& bridgeEnd = forward ? endpoint : destination;
-                if (bridgeStart != bridgeEnd && !c.edge(bridgeStart, bridgeEnd))
-                    break;
-                auto prefix = forward ? trace(growing, grown) : trace(matching, newer);
-                auto suffix = forward ? trace(matching, newer) : trace(growing, grown);
-                std::reverse(suffix.begin(), suffix.end());
-                const auto first = bridgeStart == bridgeEnd ? suffix.begin() + 1 : suffix.begin();
-                prefix.insert(prefix.end(), first, suffix.end());
-                return prefix;
-            }
-        }
-    }
-    return {};
+    return detail::connectJointPath(start, goal, rng, 1800,
+        [&](std::size_t i) { return c.angleRange(i); },
+        [&](const Angles& from, const Angles& to, bool fromStart) {
+            // Goal-side edges are checked in execution order. Only the actual
+            // start may supply existing target contact to the retreat rule.
+            return fromStart ? c.edge(from, to) : c.valid(to) && c.edge(to, from);
+        },
+        [&] { return c.cancelled(); });
 }
 
 // Approximate Cartesian arc length of one STRAIGHT JOINT-SPACE edge.
