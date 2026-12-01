@@ -89,8 +89,7 @@ completeness and real-time replanning are not yet guaranteed.
 
 ### New 2D hardening roadmap — before Phase 5
 
-The 3D phase remains deliberately postponed. Complete these 2D
-milestones before generalizing spatial representations.
+These milestones established the 2D baseline for Phase 5.
 
 #### 2D-A — Geometry and collision safety
 
@@ -148,7 +147,8 @@ milestones before generalizing spatial representations.
 
 ### Phase 5 — 3D robot kinematics
 
-- [ ] Implement Vec3, transformations and spatial forward kinematics.
+- [x] Implement Vec3, transformations and spatial forward kinematics.
+      [C++ API and frame conventions](../README.md#phase-5--spatial-forward-kinematics)
 - [ ] Spatial Jacobians, orientation targets and 3D IK.
 - [ ] Extend collision detection and motion planning to 3D.
 

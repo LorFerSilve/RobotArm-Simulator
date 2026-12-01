@@ -11,6 +11,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_library(robotics_core STATIC
     src/ForwardKinematics.cpp
+    src/ForwardKinematics3D.cpp
+    src/Transform3D.cpp
     src/Simulation2D.cpp
     src/Jacobian2D.cpp
     src/InverseKinematics2D.cpp
@@ -191,3 +193,11 @@ add_executable(test_planning_safety_properties tests/test_planning_safety_proper
 target_link_libraries(test_planning_safety_properties PRIVATE robotics_core)
 add_test(NAME PlanningSafetyProperties2D COMMAND test_planning_safety_properties
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/tool-approach.rarmplan")
+
+add_executable(test_spatial_math tests/test_spatial_math.cpp)
+target_link_libraries(test_spatial_math PRIVATE robotics_core)
+add_test(NAME SpatialMath3D COMMAND test_spatial_math)
+
+add_executable(test_forward_kinematics_3d tests/test_forward_kinematics_3d.cpp)
+target_link_libraries(test_forward_kinematics_3d PRIVATE robotics_core)
+add_test(NAME ForwardKinematics3D COMMAND test_forward_kinematics_3d)

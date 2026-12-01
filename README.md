@@ -5,11 +5,12 @@ A modular C++20 robotic arm simulator featuring custom kinematics, Jacobian-base
 ## Current functionality
 
 - Planar forward kinematics for any number of revolute joints.
+- Spatial forward kinematics for serial revolute chains in the C++ core.
 - Fixed-timestep joint simulation using joint velocities.
 - Analytic 2 x N Jacobian, Cartesian end-effector velocity, and 2-joint determinant.
 - Custom damped least-squares inverse kinematics, velocity limiting, and target tolerance.
 - Collision-aware GUI motion: analytic two-link IK with a stable elbow branch, angular speed/acceleration caps, joint clearance, nonadjacent-link collision checks, and extra target-object/folding safeguards.
-- CLI frame telemetry, planning-scenario replay and 33 automatic tests using CTest.
+- CLI frame telemetry, planning-scenario replay and 35 automatic tests using CTest.
 - Interactive 2D GUI, using raylib **only** for display and input: target selection by mouse, real-time telemetry, pause/reset, grid and zoom.
 - **Configurable robot arm (Phase 1):** edit each link's length and radius, initial joint angle, rotation range, maximum speed and maximum acceleration for 2–6 joints in the GUI.
 
@@ -77,10 +78,48 @@ step that was rejected or a manual emergency stop.
 ## Math and IK conventions
 
 - Angles are stored in radians (relative to the previous link), speeds in rad/s; GUI/CLI display degrees and degrees/s.
-- The base is fixed at `(0, 0)` metres. Forward kinematics returns N+1 positions: the base and every link endpoint.
+- The 2D base is fixed at `(0, 0)` metres. Planar forward kinematics returns the base and every link endpoint.
 - The end-effector Jacobian has two rows and N columns. For two joints only, its determinant can be evaluated.
 - Inverse kinematics uses `qdot = J^T (J J^T + lambda^2 I)^-1 * positionGain * (target - tip)`, followed by a uniform angular velocity limit.
 - The timestep is `1/60` simulated second; no dynamics or hardware control is implemented.
+
+## Phase 5 — Spatial forward kinematics
+
+`Vec3` stores positions and directions. A `Transform3D` maps local
+coordinates into the parent frame. `parent * local` applies the local
+transform first. Points include translation, and directions use rotation.
+Positions are in metres, and angles are in radians using the right-hand rule.
+
+Each `Joint3D` defines its axis in the incoming joint frame. The child
+world pose is `parent * rotation(axis, angle) * linkAtZero`, where
+`linkAtZero` specifies the fixed link offset and rotation.
+`forwardKinematics3D()` returns the base pose and each child pose in
+world coordinates, ending with the tool pose. Pass a base transform to
+position and orient the entire arm. The default base is the identity.
+
+```cpp
+#include "robotics/kinematics/ForwardKinematics3D.hpp"
+
+#include <array>
+#include <numbers>
+
+using robotics::kinematics::Joint3D;
+using robotics::kinematics::forwardKinematics3D;
+using robotics::math::Transform3D;
+
+const double quarterTurn = std::numbers::pi / 2.0;
+const std::array arm{
+    Joint3D{{0.0, 0.0, 1.0}, quarterTurn, Transform3D::fromTranslation({1.0, 0.0, 0.0})},
+    Joint3D{{1.0, 0.0, 0.0}, quarterTurn, Transform3D::fromTranslation({0.0, 1.0, 0.0})}
+};
+const auto frames = forwardKinematics3D(arm);
+const auto tip = frames.back().translation(); // Approximately (0, 1, 1) metres.
+```
+
+`SpatialMath3D` tests the vector and transform operations. The
+`ForwardKinematics3D` regression checks a known spatial chain with
+joint and fixed rotations, matching poses for a planar chain, and
+rejection of invalid axes, angles and overflowing world positions.
 
 ## 2D-D — Tool pose and surface approaches
 
