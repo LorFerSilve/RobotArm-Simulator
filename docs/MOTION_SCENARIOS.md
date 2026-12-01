@@ -157,3 +157,40 @@ On Visual Studio Debug builds, use
 `.\build\Debug\test_release_motions.exe` instead.
 The text output is a reproducible snapshot of the generated corpus.
 The seed and generator are committed to version control.
+
+## Planning and execution safety properties
+
+`PlanningSafetyProperties2D` loads a saved three-joint approach with a
+circle and a box forming a narrow passage. It uses both target shapes and
+reflects the scene to exercise the opposite joint branches. The original
+and reflected cases run at 60 Hz and 100 Hz, respectively.
+
+- The open passage leaves 6 mm of spare clearance per side at its
+  narrowest point after link radius and obstacle clearance. A separate
+  quintic evaluator checks between-frame poses for joint bounds,
+  self-contact, obstacle clearance and protected target material. It
+  checks the approach corridor and heading on the final leg.
+- The executed motion checks per-joint and global speed and acceleration
+  limits and estimates jerk from successive velocity differences. Two
+  requests issued during the approach must produce a controlled rest
+  before the latest target is reached within the position and heading
+  tolerances.
+- Shifting the circular wall closes the passage. Planning must report
+  a blocked approach. A path from the open scene must stop before an
+  unsafe step in the closed scene and remain in the emergency state.
+
+Run the cases from the repository root after building the Visual Studio
+Release configuration.
+
+```powershell
+ctest --test-dir build -C Release -R PlanningSafetyProperties2D --output-on-failure
+```
+
+Replay the original fixture from the repository root.
+
+```powershell
+.\build\Release\robot_cli.exe plan tests/fixtures/tool-approach.rarmplan
+```
+
+The test applies the other variations to that saved input and prints
+the shape and orientation of each case.

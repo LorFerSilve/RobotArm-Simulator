@@ -9,7 +9,7 @@ A modular C++20 robotic arm simulator featuring custom kinematics, Jacobian-base
 - Analytic 2 x N Jacobian, Cartesian end-effector velocity, and 2-joint determinant.
 - Custom damped least-squares inverse kinematics, velocity limiting, and target tolerance.
 - Collision-aware GUI motion: analytic two-link IK with a stable elbow branch, angular speed/acceleration caps, joint clearance, nonadjacent-link collision checks, and extra target-object/folding safeguards.
-- CLI frame telemetry, planning-scenario replay and 32 automatic tests using CTest.
+- CLI frame telemetry, planning-scenario replay and 33 automatic tests using CTest.
 - Interactive 2D GUI, using raylib **only** for display and input: target selection by mouse, real-time telemetry, pause/reset, grid and zoom.
 - **Configurable robot arm (Phase 1):** edit each link's length and radius, initial joint angle, rotation range, maximum speed and maximum acceleration for 2–6 joints in the GUI.
 
@@ -609,6 +609,10 @@ was found, and 2 indicates invalid arguments, an unreadable file or invalid
 planning inputs.
 The versioned text file preserves full precision for replanning with the same
 build. Use **SAVE SESSION** for frame-by-frame playback.
+
+The `PlanningSafetyProperties2D` regression exercises a saved tool
+approach through an open or pinched passage, including controlled
+retargeting while the tool is in motion. [Motion regression scenarios](docs/MOTION_SCENARIOS.md#planning-and-execution-safety-properties)
 
 ## New 2D roadmap — 2D-A, Geometry & Collision Safety (first milestone)
 

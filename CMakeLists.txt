@@ -186,3 +186,8 @@ target_link_libraries(test_planning_scenario PRIVATE robotics_core)
 add_test(NAME PlanningScenario2D COMMAND test_planning_scenario)
 add_test(NAME PlanningScenarioCLI COMMAND robot_cli plan
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/position-goal.rarmplan")
+
+add_executable(test_planning_safety_properties tests/test_planning_safety_properties.cpp)
+target_link_libraries(test_planning_safety_properties PRIVATE robotics_core)
+add_test(NAME PlanningSafetyProperties2D COMMAND test_planning_safety_properties
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/tool-approach.rarmplan")
