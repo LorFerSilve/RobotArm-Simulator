@@ -1,6 +1,8 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
 namespace robotics::math {
 
@@ -33,6 +35,23 @@ struct Vec3 {
 
     [[nodiscard]] double length() const {
         return std::hypot(x, y, z);
+    }
+
+    [[nodiscard]] bool isFinite() const noexcept {
+        return std::isfinite(x) && std::isfinite(y) && std::isfinite(z);
+    }
+
+    // Throws std::invalid_argument for a zero or non-finite vector.
+    [[nodiscard]] Vec3 normalized() const {
+        if (!isFinite())
+            throw std::invalid_argument("Vector must be finite");
+        const double scale = std::max({std::abs(x), std::abs(y), std::abs(z)});
+        if (scale == 0.0)
+            throw std::invalid_argument("Vector must be nonzero");
+
+        // Scale first so the norm is representable for any finite direction.
+        const Vec3 scaled{x / scale, y / scale, z / scale};
+        return scaled * (1.0 / scaled.length());
     }
 };
 

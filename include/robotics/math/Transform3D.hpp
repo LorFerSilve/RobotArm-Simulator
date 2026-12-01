@@ -23,6 +23,11 @@ public:
     [[nodiscard]] Vec3 applyDirection(Vec3 direction) const noexcept;
     [[nodiscard]] Vec3 applyPoint(Vec3 point) const noexcept;
 
+    // Shortest rotation from this orientation to target. The vector is in
+    // the common parent frame and its length is the rotation angle in radians.
+    // Either axis sign represents the same rotation at exactly pi.
+    [[nodiscard]] Vec3 rotationVectorTo(const Transform3D& target) const;
+
     // parent * local applies local first, then parent.
     // Throws std::overflow_error if the composition is not finite.
     [[nodiscard]] Transform3D operator*(const Transform3D& local) const;

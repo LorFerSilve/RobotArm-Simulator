@@ -5,12 +5,12 @@ A modular C++20 robotic arm simulator featuring custom kinematics, Jacobian-base
 ## Current functionality
 
 - Planar forward kinematics for any number of revolute joints.
-- Spatial forward kinematics for serial revolute chains in the C++ core.
+- Spatial forward and inverse kinematics for serial revolute chains in the C++ core.
 - Fixed-timestep joint simulation using joint velocities.
 - Analytic 2 x N Jacobian, Cartesian end-effector velocity, and 2-joint determinant.
 - Custom damped least-squares inverse kinematics, velocity limiting, and target tolerance.
 - Collision-aware GUI motion: analytic two-link IK with a stable elbow branch, angular speed/acceleration caps, joint clearance, nonadjacent-link collision checks, and extra target-object/folding safeguards.
-- CLI frame telemetry, planning-scenario replay and 35 automatic tests using CTest.
+- CLI frame telemetry, planning-scenario replay and 37 automatic tests using CTest.
 - Interactive 2D GUI, using raylib **only** for display and input: target selection by mouse, real-time telemetry, pause/reset, grid and zoom.
 - **Configurable robot arm (Phase 1):** edit each link's length and radius, initial joint angle, rotation range, maximum speed and maximum acceleration for 2–6 joints in the GUI.
 
@@ -120,6 +120,52 @@ const auto tip = frames.back().translation(); // Approximately (0, 1, 1) metres.
 `ForwardKinematics3D` regression checks a known spatial chain with
 joint and fixed rotations, matching poses for a planar chain, and
 rejection of invalid axes, angles and overflowing world positions.
+
+## Phase 5 — Spatial Jacobians and inverse kinematics
+
+`endEffectorJacobian3D()` takes the arm and its forward-kinematics
+frames for the same configuration. Each column gives the change in
+tool position and orientation per radian of its joint, expressed in world
+axes. The linear part is the world joint axis crossed with the vector from
+the joint pivot to the tool. The angular part is the world joint axis.
+
+`solvePositionIK3D()` accepts a world-space point.
+`solvePoseIK3D()` accepts a world-space transform and checks both
+position and orientation tolerances. The orientation error is the
+shortest relative rotation in world axes, with its magnitude in radians.
+`IKSettings3D::orientationWeight` converts that angular error to metres
+for the pose solve.
+
+The solver starts at the supplied joint angles and uses damped least
+squares with a maximum angular update and a fixed iteration budget.
+`IKResult3D` provides the last accepted angles and remaining errors.
+`Reached` means the target met its tolerances. `Stalled` means the local
+search found no improving update. `IterationLimit` signals exhaustion
+of the configured budget.
+
+The following pose request turns a tool about its own axis while holding
+the tool point at `(0, 0, 0.4)` metres.
+
+```cpp
+#include "robotics/kinematics/InverseKinematics3D.hpp"
+
+#include <array>
+#include <numbers>
+
+using robotics::kinematics::Joint3D;
+using robotics::kinematics::solvePoseIK3D;
+using robotics::math::Transform3D;
+
+const auto offset = Transform3D::fromTranslation({0.0, 0.0, 0.4});
+const std::array wrist{Joint3D{{0.0, 0.0, 1.0}, 0.0, offset}};
+const auto target = offset * Transform3D::fromAxisAngle({0.0, 0.0, 1.0}, std::numbers::pi);
+const auto result = solvePoseIK3D(wrist, target);
+```
+
+`Jacobian3D` checks the analytic columns against finite differences.
+`SpatialMath3D` covers small rotations and half-turns.
+`InverseKinematics3D` covers spatial position and pose targets,
+rank-deficient arms, and explicit outcomes on stalled or bounded solves.
 
 ## 2D-D — Tool pose and surface approaches
 

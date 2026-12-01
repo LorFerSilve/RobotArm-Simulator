@@ -15,7 +15,9 @@ add_library(robotics_core STATIC
     src/Transform3D.cpp
     src/Simulation2D.cpp
     src/Jacobian2D.cpp
+    src/Jacobian3D.cpp
     src/InverseKinematics2D.cpp
+    src/InverseKinematics3D.cpp
     src/SmoothMotion2D.cpp
     src/PathPlanning2D.cpp
     src/PlanningScenario2D.cpp
@@ -201,3 +203,11 @@ add_test(NAME SpatialMath3D COMMAND test_spatial_math)
 add_executable(test_forward_kinematics_3d tests/test_forward_kinematics_3d.cpp)
 target_link_libraries(test_forward_kinematics_3d PRIVATE robotics_core)
 add_test(NAME ForwardKinematics3D COMMAND test_forward_kinematics_3d)
+
+add_executable(test_jacobian_3d tests/test_jacobian_3d.cpp)
+target_link_libraries(test_jacobian_3d PRIVATE robotics_core)
+add_test(NAME Jacobian3D COMMAND test_jacobian_3d)
+
+add_executable(test_inverse_kinematics_3d tests/test_inverse_kinematics_3d.cpp)
+target_link_libraries(test_inverse_kinematics_3d PRIVATE robotics_core)
+add_test(NAME InverseKinematics3D COMMAND test_inverse_kinematics_3d)

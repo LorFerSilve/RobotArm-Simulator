@@ -74,6 +74,33 @@ void checkTransforms() {
     }
 }
 
+void checkRotationVectors() {
+    const auto current = Transform3D::fromTranslation({1.0, -2.0, 3.0}) *
+                         Transform3D::fromAxisAngle(xAxis, 0.7);
+    for (const Vec3 axis : std::array{Vec3{-4.0, 2.0, 3.0}, Vec3{2.0, -4.0, 3.0},
+                                      Vec3{2.0, 3.0, -4.0}}) {
+        const Vec3 unit = axis * (1.0 / std::sqrt(29.0));
+        for (const double angle : {1e-8, -0.75, pi - 1e-8, -pi + 1e-8, pi + 1e-5, pi}) {
+            const auto target = Transform3D::fromTranslation({5.0, 2.0, -1.0}) *
+                                Transform3D::fromAxisAngle(axis, angle) * current;
+            const auto rotation = current.rotationVectorTo(target);
+            require(rotation.length() > 0.0 && rotation.length() <= pi + 1e-12,
+                    "The orientation error must use a shortest nonzero rotation");
+            if (angle != pi)
+                require(near(rotation, unit * std::remainder(angle, 2.0 * pi)),
+                        "Orientation error must use the signed rotation in world axes");
+            const auto recovered = Transform3D::fromAxisAngle(rotation, rotation.length());
+            for (const Vec3 direction : {xAxis, yAxis, zAxis}) {
+                require(near(recovered.applyDirection(current.applyDirection(direction)),
+                             target.applyDirection(direction)),
+                        "The rotation vector must reconstruct the target orientation");
+            }
+        }
+    }
+    require(near(current.rotationVectorTo(Transform3D::fromTranslation({2.0, 0.0, 0.0}) * current), {}),
+            "A translated pose with the same orientation must have zero rotation error");
+}
+
 void checkInvalidTransforms() {
     const double inf = std::numeric_limits<double>::infinity();
     const double nan = std::numeric_limits<double>::quiet_NaN();
@@ -93,6 +120,7 @@ int main() {
     try {
         checkVectors();
         checkTransforms();
+        checkRotationVectors();
         checkInvalidTransforms();
     } catch (const std::exception& error) {
         std::cerr << "FAILED: " << error.what() << '\n';

@@ -149,7 +149,8 @@ These milestones established the 2D baseline for Phase 5.
 
 - [x] Implement Vec3, transformations and spatial forward kinematics.
       [C++ API and frame conventions](../README.md#phase-5--spatial-forward-kinematics)
-- [ ] Spatial Jacobians, orientation targets and 3D IK.
+- [x] Spatial Jacobians, orientation targets and 3D IK.
+      [C++ API and solver conventions](../README.md#phase-5--spatial-jacobians-and-inverse-kinematics)
 - [ ] Extend collision detection and motion planning to 3D.
 
 ## Recent playtest safety fixes and remaining constraints
