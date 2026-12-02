@@ -1,0 +1,109 @@
+#include "DemoCamera3D.hpp"
+#include "DemoScene3D.hpp"
+
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <iostream>
+#include <stdexcept>
+
+namespace {
+
+using robotarm::demo::DemoCamera3D;
+using robotarm::demo::DemoScene3D;
+using robotarm::demo::RoutePreview3D;
+using robotics::kinematics::armClear3D;
+using robotics::kinematics::forwardKinematics3D;
+using robotics::kinematics::sweptArmClear3D;
+using robotics::math::Vec3;
+
+void require(bool condition, const char* message) {
+    if (!condition) throw std::runtime_error(message);
+}
+
+void checkCamera() {
+    constexpr double tolerance = 1e-10;
+    DemoCamera3D camera;
+    camera.focus();
+    const auto initialPosition = camera.position;
+    const auto initialDirection = camera.forward();
+    const auto right = initialDirection.cross(DemoCamera3D::up).normalized();
+    const auto towardScene = (Vec3{0.91, 0.0, 0.55} - initialPosition).normalized();
+    require((initialDirection - towardScene).length() < tolerance,
+            "Focus must aim the camera at the demo scene");
+
+    camera.move(1.0, 0.0, 0.0, 0.5);
+    require((camera.position - initialPosition - initialDirection * 1.3).length() < tolerance,
+            "Forward input must follow the viewing direction");
+    camera.move(-1.0, 0.0, 0.0, 0.5);
+    require((camera.position - initialPosition).length() < tolerance,
+            "Backward input must reverse forward movement");
+    camera.move(0.0, -1.0, 0.0, 0.5);
+    require((camera.position - initialPosition + right * 1.3).length() < tolerance,
+            "Strafing left must stay level and perpendicular to the view");
+    camera.move(0.0, 1.0, 0.0, 0.5);
+    camera.move(0.0, 0.0, 1.0, 0.5);
+    require((camera.position - initialPosition - DemoCamera3D::up * 1.3).length() < tolerance,
+            "Climbing must follow world up even with the camera pitched down");
+    camera.move(0.0, 0.0, -1.0, 0.5);
+    require((camera.position - initialPosition).length() < tolerance,
+            "Descending must reverse climbing");
+    camera.move(1.0, 1.0, 1.0, 0.5);
+    require(std::abs((camera.position - initialPosition).length() - 1.3) < tolerance,
+            "Combined movement must keep the same camera speed");
+
+    camera.look(60.0, -35.0);
+    require(camera.forward().dot(right) > 0.0 && camera.forward().z > initialDirection.z,
+            "Moving the mouse right and up must turn the view right and up");
+    camera.look(0.0, 10000.0);
+    require(camera.forward().z > -1.0 && camera.forward().z < -0.99,
+            "Pitch must stop before the view aligns with world up");
+    camera.focus();
+    require((camera.position - initialPosition).length() < tolerance &&
+            (camera.forward() - initialDirection).length() < tolerance,
+            "Focus must restore the starting position and view");
+}
+
+void checkDemo() {
+    const DemoScene3D scene;
+    const std::array start{scene.start[0].angle, scene.start[1].angle, scene.start[2].angle};
+    require(armClear3D(scene.start, scene.collision) &&
+            armClear3D(scene.poseAt(scene.goal), scene.collision),
+            "The demo endpoints must be clear");
+    require(!sweptArmClear3D(scene.start, start, scene.goal, scene.collision),
+            "The visible obstacle must block the direct route");
+    const auto plan = scene.plan();
+    require(plan.found() && plan.waypoints.size() > 2, "The demo must have a detour");
+    for (std::size_t i = 1; i < plan.waypoints.size(); ++i)
+        require(sweptArmClear3D(scene.start, plan.waypoints[i - 1], plan.waypoints[i], scene.collision),
+                "The planner must certify each full preview edge");
+    const RoutePreview3D preview(plan);
+    require(preview.duration() > 0.0 && preview.anglesAt(0.0) == start &&
+            preview.anglesAt(preview.duration()) == scene.goal,
+            "Preview must start and finish at the planner's endpoints");
+    const auto target = forwardKinematics3D(scene.poseAt(scene.goal)).back().translation();
+    bool movedAboveGoal = false;
+    for (int i = 0; i <= 160; ++i) {
+        const auto angles = preview.anglesAt(preview.duration() * (i / 160.0));
+        const auto pose = scene.poseAt(angles);
+        require(armClear3D(pose, scene.collision), "Every preview sample must clear the sphere");
+        for (std::size_t j = 0; j < angles.size(); ++j)
+            require(angles[j] >= scene.limits[j].minAngle && angles[j] <= scene.limits[j].maxAngle,
+                    "Preview motion must stay inside joint limits");
+        movedAboveGoal = movedAboveGoal ||
+            forwardKinematics3D(pose).back().translation().z > target.z + 0.2;
+    }
+    require(movedAboveGoal, "The preview must show a spatial detour");
+}
+
+} // namespace
+
+int main() {
+    try {
+        checkCamera();
+        checkDemo();
+    } catch (const std::exception& error) {
+        std::cerr << "FAILED: " << error.what() << '\n';
+        return 1;
+    }
+}

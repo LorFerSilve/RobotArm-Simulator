@@ -154,6 +154,14 @@ These milestones established the 2D baseline for Phase 5.
 - [x] Extend collision detection and motion planning to 3D.
       [C++ scene and planning example](../README.md#phase-5--spatial-collision-detection-and-planning)
 
+### Interactive 3D demo
+
+- [x] Render the spatial arm, sphere and goal in raylib and preview a route
+      with a trace of the end effector. Include AZERTY free flight, a focus
+      shortcut and route replay. The `DemoScene3D` regression covers camera
+      movement, the blocked direct route and the collision-checked detour.
+      [Launch and controls](../README.md#interactive-3d-demo)
+
 ## Recent playtest safety fixes and remaining constraints
 
 - [x] **Intermediate links passing through the target point:** introduce a

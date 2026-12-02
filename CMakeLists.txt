@@ -43,7 +43,7 @@ add_executable(robot_cli apps/robot_cli.cpp)
 target_link_libraries(robot_cli PRIVATE robotics_core)
 
 # Keep the CLI and tests independent from graphics libraries.
-option(ROBOTARM_BUILD_GUI "Build the interactive raylib 2D GUI" OFF)
+option(ROBOTARM_BUILD_GUI "Build the interactive raylib applications" OFF)
 if(ROBOTARM_BUILD_GUI)
     include(FetchContent)
     set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -56,6 +56,9 @@ if(ROBOTARM_BUILD_GUI)
 
     add_executable(robot_gui apps/robot_gui.cpp)
     target_link_libraries(robot_gui PRIVATE robotics_core raylib)
+
+    add_executable(robot_gui_3d apps/robot_gui_3d.cpp)
+    target_link_libraries(robot_gui_3d PRIVATE robotics_core raylib)
 endif()
 
 enable_testing()
@@ -222,3 +225,8 @@ add_test(NAME Collision3D COMMAND test_collision_3d)
 add_executable(test_path_planning_3d tests/test_path_planning_3d.cpp)
 target_link_libraries(test_path_planning_3d PRIVATE robotics_core)
 add_test(NAME PathPlanning3D COMMAND test_path_planning_3d)
+
+add_executable(test_demo_scene_3d tests/test_demo_scene_3d.cpp)
+target_include_directories(test_demo_scene_3d PRIVATE "${PROJECT_SOURCE_DIR}/apps")
+target_link_libraries(test_demo_scene_3d PRIVATE robotics_core)
+add_test(NAME DemoScene3D COMMAND test_demo_scene_3d)

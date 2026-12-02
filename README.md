@@ -1,6 +1,6 @@
 # RobotArm-Simulator
 
-A modular C++20 robotic arm simulator featuring custom kinematics, Jacobian-based motion control, and a real-time 2D visualization.
+A modular C++20 robotic arm simulator with custom kinematics, Jacobian-based motion control, an interactive 2D workspace, and a 3D planning demo.
 
 ## Current functionality
 
@@ -11,8 +11,9 @@ A modular C++20 robotic arm simulator featuring custom kinematics, Jacobian-base
 - Analytic 2 x N Jacobian, Cartesian end-effector velocity, and 2-joint determinant.
 - Custom damped least-squares inverse kinematics, velocity limiting, and target tolerance.
 - Collision-aware GUI motion: analytic two-link IK with a stable elbow branch, angular speed/acceleration caps, joint clearance, nonadjacent-link collision checks, and extra target-object/folding safeguards.
-- CLI frame telemetry, planning-scenario replay and 39 automatic tests using CTest.
+- CLI frame telemetry, planning-scenario replay and 40 automatic tests using CTest.
 - Interactive 2D GUI, using raylib **only** for display and input: target selection by mouse, real-time telemetry, pause/reset, grid and zoom.
+- Interactive 3D demo with a free-fly camera, certified route playback and an end-effector trace.
 - **Configurable robot arm (Phase 1):** edit each link's length and radius, initial joint angle, rotation range, maximum speed and maximum acceleration for 2–6 joints in the GUI.
 
 The GUI and CLI use the **same** C++20 robotics engine. The GUI simulates **kinematics only**, without forces, torques, or 3D dynamics. Its motion controller now prevents specified link overlaps but does not model full rigid-body physics.
@@ -46,7 +47,7 @@ ctest --test-dir build -C Debug --output-on-failure
 .\build\Debug\robot_gui.exe
 ```
 
-The GUI uses 60 Hz fixed-step simulation and a 60 FPS rendering target. Rendering and simulation advance separately. Two joints now use closed-form IK **with equivalent full-turn shoulder configurations** and collision-checked joint-space paths; a smooth, acceleration-limited servo follows the chosen route. Three to six joints use a bounded, goal-aware configuration-space path planner instead of repeatedly applying a local DLS velocity command. The path planner uses multi-start constrained IK to find a safe goal configuration, then direct joint interpolation or a bidirectional RRT-Connect search, followed by an acceleration-limited joint-space follower.
+The 2D GUI uses 60 Hz fixed-step simulation and a 60 FPS rendering target. Rendering and simulation advance separately. Two joints now use closed-form IK **with equivalent full-turn shoulder configurations** and collision-checked joint-space paths; a smooth, acceleration-limited servo follows the chosen route. Three to six joints use a bounded, goal-aware configuration-space path planner instead of repeatedly applying a local DLS velocity command. The path planner uses multi-start constrained IK to find a safe goal configuration, then direct joint interpolation or a bidirectional RRT-Connect search, followed by an acceleration-limited joint-space follower.
 
 ### GUI controls
 
@@ -75,6 +76,31 @@ pose within the position tolerance is accepted if it meets the joint and
 collision constraints. The bounded search reports **NO SAFE PATH FOUND**
 if it cannot find a route. **EMERGENCY STOP** identifies an execution
 step that was rejected or a manual emergency stop.
+
+## Interactive 3D demo
+
+Build with `ROBOTARM_BUILD_GUI=ON` as above. With the Visual Studio Debug build,
+launch the 3D window with the following command.
+
+```powershell
+.\build\Debug\robot_gui_3d.exe
+```
+
+The demo opens with a three-link arm, a sphere and a goal. Select **Plan path**
+to calculate and preview the arm's detour, then **Replay** to watch it again.
+The arm interpolates the collision-certified linear joint-space segments on
+a display clock. The green trace shows the sampled end-effector path.
+
+| Input | Function |
+| --- | --- |
+| Hold right mouse button and move the mouse | Look around |
+| `Z` / `S` | Fly forward / backward along the viewing direction |
+| `Q` / `D` | Move left / right |
+| `A` / `E` | Move up / down along the world's vertical axis |
+| `F` or **Focus** | Return to the view of the arm and obstacle |
+
+The camera reads the active keyboard layout when the window opens and when
+it regains focus, so the labels match the typed letters on AZERTY.
 
 ## Math and IK conventions
 
