@@ -151,6 +151,10 @@ int main() {
         require(std::isfinite(alternative.endEffectorDistance) &&
                 alternative.endEffectorDistance > 0.0,
                 "Optimized redundant-arm path must have finite tool length");
+        const double redundantStraightDistance =
+            (blockedStraightTarget - forwardKinematics(redundant).back()).length();
+        require(alternative.endEffectorDistance <= 2.0 * redundantStraightDistance,
+                "The cost-aware search must find a short detour around the obstacle");
         require(std::abs(alternative.endEffectorDistance -
                          traceLength(alternative)) < 1e-8,
                 "Redundant-arm travel metric must match the preview");

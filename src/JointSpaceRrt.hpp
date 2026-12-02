@@ -58,6 +58,31 @@ inline std::vector<JointAngles> trace(const std::vector<RrtNode>& tree, std::siz
     return path;
 }
 
+template <typename AngleRange>
+void sampleUniformAngles(JointAngles& sample, std::mt19937& rng, const AngleRange& angleRange) {
+    std::uniform_real_distribution<double> unit(0.0, 1.0);
+    for (std::size_t i = 0; i < sample.size(); ++i) {
+        const auto [low, high] = angleRange(i);
+        sample[i] = std::lerp(low, high, unit(rng));
+    }
+}
+
+// Every third iteration uses the first full-range draw. For the other turns,
+// look for a preferred sample with bounded extra draws and keep the first as fallback.
+template <typename Draw, typename Preferred>
+void samplePreferredAngles(JointAngles& sample, JointAngles& proposal, std::size_t iteration,
+                           const Draw& draw, const Preferred& preferred) {
+    draw(sample);
+    if (iteration % 3 == 2 || preferred(sample)) return;
+    constexpr int extraProposals = 3;
+    for (int attempt = 0; attempt < extraProposals; ++attempt) {
+        draw(proposal);
+        if (!preferred(proposal)) continue;
+        sample.swap(proposal);
+        return;
+    }
+}
+
 // Keep both trees across search turns. The edge policy checks goal-side edges
 // in execution order. Each iteration grows one sample and attempts to connect.
 class JointRrtSearch {
@@ -65,11 +90,10 @@ public:
     JointRrtSearch(const JointAngles& start, const JointAngles& goal)
         : fromStart_{{start, noRrtNode}}, fromGoal_{{goal, noRrtNode}} {}
 
-    template <typename AngleRange, typename Edge, typename Cancelled>
+    template <typename Sample, typename Edge, typename Cancelled>
     std::vector<JointAngles> advance(std::mt19937& rng, std::size_t& remainingIterations,
-                                     const AngleRange& angleRange, const Edge& edge,
+                                     const Sample& sampleAngles, const Edge& edge,
                                      const Cancelled& cancelled) {
-        std::uniform_real_distribution<double> unit(0.0, 1.0);
         const auto extend = [&](std::vector<RrtNode>& tree, const JointAngles& target, bool forward) {
             const auto index = nearest(tree, target);
             const auto& from = tree[index].angles;
@@ -87,10 +111,7 @@ public:
             auto& growing = forward ? fromStart_ : fromGoal_;
             auto& matching = forward ? fromGoal_ : fromStart_;
             JointAngles sample(fromStart_.front().angles.size());
-            for (std::size_t i = 0; i < sample.size(); ++i) {
-                const auto [low, high] = angleRange(i);
-                sample[i] = std::lerp(low, high, unit(rng));
-            }
+            sampleAngles(sample, rng, iteration);
             // Start with a sampled branch even when an alternate direct edge is clear.
             if (iteration > 0 && iteration % 9 == 0) sample = matching.front().angles;
             const auto grown = extend(growing, sample, forward);
@@ -127,7 +148,10 @@ template <typename AngleRange, typename Edge, typename Cancelled>
 std::vector<JointAngles> connectJointPath(const JointAngles& start, const JointAngles& goal,
                                          std::mt19937& rng, std::size_t iterations,
                                          AngleRange angleRange, Edge edge, Cancelled cancelled) {
-    return JointRrtSearch(start, goal).advance(rng, iterations, angleRange, edge, cancelled);
+    const auto sample = [&](JointAngles& angles, std::mt19937& random, std::size_t) {
+        sampleUniformAngles(angles, random, angleRange);
+    };
+    return JointRrtSearch(start, goal).advance(rng, iterations, sample, edge, cancelled);
 }
 
 struct RrtSearchBudget {
@@ -137,11 +161,12 @@ struct RrtSearchBudget {
     std::size_t variantsPerGoal;
 };
 
-template <typename AngleRange, typename Edge, typename Cancelled, typename Consider>
-void connectJointPaths(const JointAngles& start, std::span<const JointAngles> goals,
-                       std::mt19937& rng, RrtSearchBudget budget, AngleRange angleRange,
-                       Edge edge, Cancelled cancelled, Consider consider) {
-    if (budget.totalIterations == 0 || cancelled()) return;
+// Return the unused growth iterations so a caller can reuse them later.
+template <typename Sample, typename Edge, typename Cancelled, typename Consider>
+std::size_t connectJointPaths(const JointAngles& start, std::span<const JointAngles> goals,
+                              std::mt19937& rng, RrtSearchBudget budget, Sample sampleAngles,
+                              Edge edge, Cancelled cancelled, Consider consider) {
+    if (budget.totalIterations == 0 || cancelled()) return budget.totalIterations;
     struct PendingSearch {
         JointRrtSearch search;
         std::size_t remaining;
@@ -156,19 +181,20 @@ void connectJointPaths(const JointAngles& start, std::span<const JointAngles> go
         for (auto& pending : searches) {
             const auto turn = std::min({budget.totalIterations, budget.iterationsPerTurn,
                                         pending.remaining, fairShare});
-            if (turn == 0 || cancelled()) return;
+            if (turn == 0 || cancelled()) return budget.totalIterations;
             auto unused = turn;
-            auto path = pending.search.advance(rng, unused, angleRange, edge, cancelled);
+            auto path = pending.search.advance(rng, unused, sampleAngles, edge, cancelled);
             budget.totalIterations -= turn - unused;
             pending.remaining -= turn - unused;
-            if (cancelled()) return;
+            if (cancelled()) return budget.totalIterations;
             if (!path.empty()) {
                 pending.remaining = 0;
-                if (consider(std::move(path))) return;
+                if (consider(std::move(path))) return budget.totalIterations;
             }
         }
         std::erase_if(searches, [](const PendingSearch& pending) { return pending.remaining == 0; });
     }
+    return budget.totalIterations;
 }
 
 } // namespace robotics::kinematics::detail

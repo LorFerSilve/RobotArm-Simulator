@@ -20,6 +20,7 @@ namespace {
 using namespace robotics::kinematics;
 using robotics::kinematics::detail::JointAngles;
 using robotics::kinematics::detail::connectJointPaths;
+using robotics::kinematics::detail::samplePreferredAngles;
 using robotics::geometry::Circle2D;
 using robotics::geometry::Obstacle2D;
 using robotics::geometry::hasObstacleCollision;
@@ -30,6 +31,27 @@ constexpr double pi = std::numbers::pi;
 
 void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
+}
+
+void checkPreferredRrtSamples() {
+    const auto drawSample = [](std::size_t iteration, std::span<const double> sequence) {
+        JointAngles sample(1), proposal(1);
+        std::size_t draws = 0;
+        samplePreferredAngles(sample, proposal, iteration,
+            [&](JointAngles& angles) {
+                require(draws < sequence.size(), "Sampling must respect the draw limit");
+                angles.front() = sequence[draws++];
+            }, [](const JointAngles& angles) { return angles.front() <= 1.0; });
+        return std::pair{sample.front(), draws};
+    };
+    const std::array preferred{2.0, 0.5};
+    require(drawSample(0, preferred) == std::pair{0.5, std::size_t{2}},
+            "An informed turn must take a preferred proposal when available");
+    require(drawSample(2, preferred) == std::pair{2.0, std::size_t{1}},
+            "Both trees must get regular full-range turns");
+    const std::array outside{2.0, 3.0, 4.0, 5.0};
+    require(drawSample(1, outside) == std::pair{2.0, outside.size()},
+            "When no proposal fits, keep the full-range draw");
 }
 
 void checkSharedRrtBudget() {
@@ -48,10 +70,10 @@ void checkSharedRrtBudget() {
         std::mt19937 rng{0x526f626fU};
         std::size_t iterations = 0;
         std::vector<JointAngles> path;
-        connectJointPaths(start, goals, rng, {budget, budget, 1, 1},
-            [&](std::size_t) {
+        const auto unused = connectJointPaths(start, goals, rng, {budget, budget, 1, 1},
+            [&](JointAngles& sample, std::mt19937&, std::size_t) {
                 ++iterations;
-                return std::pair{0.5, 0.5};
+                sample.front() = 0.5;
             }, checkedEdge, [&] { return iterations >= stopAfter; },
             [&](std::vector<JointAngles> candidate) {
                 path = std::move(candidate);
@@ -59,6 +81,7 @@ void checkSharedRrtBudget() {
             });
         require(iterations == std::min(budget, stopAfter),
                 "The RRT iterations must be limited across all goals");
+        require(unused == budget - iterations, "The planner may only reuse unspent growth iterations");
         return path;
     };
     require(search(3, 5).empty(), "The search must stop when the shared budget is exhausted");
@@ -207,6 +230,7 @@ void checkSearchDiagnostics() {
 
 int main() {
     try {
+        checkPreferredRrtSamples();
         checkSharedRrtBudget();
         checkRedundantDetour();
         checkOtherBranchIsNotReachable();

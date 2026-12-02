@@ -24,6 +24,8 @@ using detail::distanceSquared;
 constexpr double pi = std::numbers::pi;
 constexpr double fullTurn = 2.0 * pi;
 constexpr double edgeResolution = 0.04; // maximum angular displacement per check
+constexpr std::size_t rrtIterationsPerSearch = 1800;
+constexpr std::size_t rrtIterationsPerTurn = 120;
 
 int boundedSampleCount(double estimate, int minimum, int maximum) {
     if (!std::isfinite(estimate)) return maximum;
@@ -471,15 +473,11 @@ std::optional<TwoLinkPose> twoLinkPose(const SearchContext& c, math::Vec2 target
     return true;
 }
 
-template <typename Consider>
-void connectPaths(const SearchContext& c, const Angles& start, std::span<const Angles> goals,
-                  std::mt19937& rng, std::size_t variantsPerGoal, Consider consider) {
-    constexpr std::size_t iterationsPerSearch = 1800;
-    // Keep the former worst-case growth budget while giving later goals a turn.
-    constexpr std::size_t totalIterations = 16 * iterationsPerSearch;
-    detail::connectJointPaths(start, goals, rng,
-        {totalIterations, iterationsPerSearch, 120, variantsPerGoal},
-        [&](std::size_t i) { return c.angleRange(i); },
+template <typename Sample, typename Consider>
+std::size_t connectPaths(const SearchContext& c, const Angles& start, std::span<const Angles> goals,
+                         std::mt19937& rng, detail::RrtSearchBudget budget, Sample sample,
+                         Consider consider) {
+    return detail::connectJointPaths(start, goals, rng, budget, sample,
         [&](const Angles& from, const Angles& to, bool fromStart) {
             // Goal-side edges are checked in execution order. Only the actual
             // start may supply existing target contact to the retreat rule.
@@ -1258,6 +1256,50 @@ PlannedJointPath2D planJointPath2D(std::span<const Joint2D> joints,
     const auto nearStraight = [&] {
         return best.found() && best.endEffectorDistance <= directLowerBound * 1.03;
     };
+    std::size_t remainingRrtIterations = 16 * rrtIterationsPerSearch;
+    const auto sampleUniform = [&](Angles& sample, std::mt19937& random, std::size_t) {
+        detail::sampleUniformAngles(sample, random, [&](std::size_t i) { return c.angleRange(i); });
+    };
+    const auto searchUniform = [&](std::span<const Angles> goals, std::size_t variants, auto usePath) {
+        remainingRrtIterations = connectPaths(c, start, goals, rng,
+            {remainingRrtIterations, rrtIterationsPerSearch, rrtIterationsPerTurn, variants},
+            sampleUniform, usePath);
+    };
+    const auto seekShorterRoute = [&](std::span<const Angles> knownGoals) {
+        constexpr std::size_t maxInformedIterations = 480;
+        const auto iterations = std::min(maxInformedIterations, remainingRrtIterations);
+        if (iterations == 0 || !best.found() || nearStraight() || obstacles.empty() || c.cancelled())
+            return;
+
+        const auto& bestGoal = contactContext ? best.waypoints[best.approachStart] : best.waypoints.back();
+        std::vector<Angles> goals{bestGoal};
+        for (const auto& candidate : knownGoals)
+            if (candidate != bestGoal) goals.push_back(candidate);
+
+        Angles proposal(start.size());
+        std::vector<math::Vec2> points;
+        const auto sampleInformed = [&](Angles& sample, std::mt19937& random, std::size_t iteration) {
+            // A tool path via this point must cover at least the two straight
+            // distances. Allow for the final position tolerance. The sampled
+            // cost only guides proposals, and all edges still use the same checks.
+            detail::samplePreferredAngles(sample, proposal, iteration,
+                [&](Angles& angles) { sampleUniform(angles, random, iteration); },
+                [&](const Angles& angles) {
+                    forwardKinematics(c.joints, angles, points);
+                    const auto tip = points.back();
+                    return (tip - startPoints.back()).length() + (goalPosition - tip).length() <=
+                           best.endEffectorDistance + settings.positionTolerance;
+                });
+        };
+        // Compare a few whole new routes while keeping the best certified one.
+        constexpr int maxCandidates = 4;
+        int candidates = 0;
+        connectPaths(c, start, goals, rng, {iterations, rrtIterationsPerSearch, rrtIterationsPerTurn, 2},
+                     sampleInformed, [&](std::vector<Angles> path) {
+            consider(shorten(c, std::move(path)));
+            return ++candidates >= maxCandidates || nearStraight();
+        });
+    };
 
     if (joints.size() == 2) {
         // The closed-form IK solution is periodic in the shoulder angle.
@@ -1313,10 +1355,11 @@ PlannedJointPath2D planJointPath2D(std::span<const Joint2D> joints,
 
         constexpr int maxRrtCandidates = 4;
         int candidates = 0;
-        connectPaths(c, start, goals, rng, 2, [&](std::vector<Angles> path) {
+        searchUniform(goals, 2, [&](std::vector<Angles> path) {
             if (considerDistinct(shorten(c, std::move(path)))) ++candidates;
             return candidates >= maxRrtCandidates || nearStraight();
         });
+        seekShorterRoute(goals);
         if (c.cancelled()) {
             output.failure = PlanningFailure2D::Cancelled;
             return output;
@@ -1395,11 +1438,12 @@ PlannedJointPath2D planJointPath2D(std::span<const Joint2D> joints,
             attemptLimit = std::min(maxIKAttempts, attempt + 1 + extraIKAttempts);
     }
     if (routes < maxRoutes && !nearStraight()) {
-        connectPaths(c, start, detourGoals, rng, 1, [&](std::vector<Angles> path) {
+        searchUniform(detourGoals, 1, [&](std::vector<Angles> path) {
             if (consider(shorten(c, std::move(path)))) ++routes;
             return routes >= maxRoutes || nearStraight();
         });
     }
+    seekShorterRoute(testedGoals);
     if (c.cancelled()) {
         output.failure = PlanningFailure2D::Cancelled;
         return output;

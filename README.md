@@ -681,14 +681,24 @@ and all scene obstacles. A bounded number of deterministic passes and
 collision checks keeps the optimizer responsive in the background worker.
 It retains the original validated path if no cost-improving shortcut exists.
 
-The solver compares independently found paths when the available route
-merits further search. It considers up to four RRT alternatives for two
-joints or three successfully prepared routes for redundant arms. The
-selected result has the **lowest sampled tool travel distance among the
-validated candidates**, measured after spline smoothing or its safe fallback.
+The initial search compares independently found paths when the available
+route merits further search. It considers up to four RRT alternatives for
+two joints or three successfully prepared routes for redundant arms.
 
-This is *local bounded optimization*, **not a guarantee of globally
-shortest path**. A narrow passage may require a temporary detour.
+### Cost-aware RRT search
+
+In an obstacle scene, a feasible route gives the planner a distance to
+improve. It can spend up to 480 unspent RRT growth iterations comparing up
+to four additional routes. The sampler favors poses whose tool tip lies
+within an ellipse with the start and requested goal as foci. The current
+best route length plus the goal-position tolerance bounds that ellipse.
+[Informed sampling distance heuristic](https://arxiv.org/abs/1706.06454)
+
+Every third sampling turn uses a full-range draw. On other turns the sampler
+tries up to four draws. If none fit inside the ellipse, it uses the first
+draw. The planner checks every edge and selects the lowest sampled tool
+travel distance among the validated routes found within the budget, measured
+after spline smoothing or its certified fallback.
 All movement safety checks and the previous 600-motion release stress
 suite remain active. The `ObstacleTipOptimization` regression includes
 a circle that blocks a short shoulder turn, compares the selected route

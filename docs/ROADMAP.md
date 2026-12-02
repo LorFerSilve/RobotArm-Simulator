@@ -58,9 +58,12 @@ completeness and real-time replanning are not yet guaranteed.
       only collision-checked transitions that reduce end-effector travel.
 - [x] In obstructed scenes, compare several safe RRT routes / IK endpoints
       and choose the lowest-cost fully prepared trajectory.
-- [ ] Explore globally stronger cost-aware planning (e.g. asymptotically
-      optimal RRT* or informed sampling). The current method is a bounded
-      local improvement, not a guarantee of a global optimum.
+- [x] Add cost-aware sampling to explore additional routes through joint
+      space. Use the best validated tool distance to guide a bounded RRT
+      search in obstacle scenes, with full-range exploration and the same
+      certification for every candidate. `ObstacleTipOptimization` covers
+      a short, executable detour in a redundant-arm scene.
+      [Cost-aware RRT search](../README.md#cost-aware-rrt-search)
 - [x] Run planning on a C++20 worker; cancel superseded jobs when targets,
       robot geometry, or obstacles change. Prevent stale results from applying.
 - [x] Prepare C2 quintic Hermite trajectories with a shared time clock;
