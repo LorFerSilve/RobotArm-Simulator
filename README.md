@@ -588,9 +588,12 @@ For redundant arms, the planner tries Cartesian guidance first. When more
 search is warranted, it refines the starting pose, then alternates full-range
 seeds with local restarts around the pose with the smallest position error
 or the first clear IK goal. The local neighborhood expands when progress
-stalls. The fallback uses at most 72 IK seeds and 16 RRT-Connect searches.
-It compares at most three prepared routes and can stop early near the
-straight-line distance.
+stalls. The planner uses at most 72 IK seeds and tries direct edges to the
+distinct clear goals. Goals needing a detour share a growth budget, taking
+short RRT-Connect turns and keeping their trees between turns. Each search
+can use up to 1,800 growth iterations, with up to 28,800 across the request.
+The planner compares at most three prepared routes and can stop early near
+the straight-line distance.
 
 IK, RRT and spline joint coordinates use the intersection of the configured
 limits and the starting branch's clearance interval. The spline's control

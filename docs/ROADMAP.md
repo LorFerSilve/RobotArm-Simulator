@@ -50,7 +50,10 @@ completeness and real-time replanning are not yet guaranteed.
       inner workspace limitations without falsely blaming the search budget.
 - [x] Add adaptive IK restarts and compare safe alternatives by tool travel
       when Cartesian lifting fails or produces a longer route.
-- [ ] Improve how the RRT growth budget is allocated across difficult goals.
+- [x] Share a bounded RRT growth budget across distinct goal configurations.
+      Give each search short turns and retain its trees between turns.
+      `RobustPlanning2D` covers a later goal that needs another turn,
+      shared-budget exhaustion and cancellation.
 - [x] Apply bounded Cartesian-distance shortcutting to RRT paths, accepting
       only collision-checked transitions that reduce end-effector travel.
 - [x] In obstructed scenes, compare several safe RRT routes / IK endpoints

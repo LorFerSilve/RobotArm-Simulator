@@ -471,16 +471,21 @@ std::optional<TwoLinkPose> twoLinkPose(const SearchContext& c, math::Vec2 target
     return true;
 }
 
-[[nodiscard]] std::vector<Angles> connectPath(
-    const SearchContext& c, const Angles& start, const Angles& goal, std::mt19937& rng) {
-    return detail::connectJointPath(start, goal, rng, 1800,
+template <typename Consider>
+void connectPaths(const SearchContext& c, const Angles& start, std::span<const Angles> goals,
+                  std::mt19937& rng, std::size_t variantsPerGoal, Consider consider) {
+    constexpr std::size_t iterationsPerSearch = 1800;
+    // Keep the former worst-case growth budget while giving later goals a turn.
+    constexpr std::size_t totalIterations = 16 * iterationsPerSearch;
+    detail::connectJointPaths(start, goals, rng,
+        {totalIterations, iterationsPerSearch, 120, variantsPerGoal},
         [&](std::size_t i) { return c.angleRange(i); },
         [&](const Angles& from, const Angles& to, bool fromStart) {
             // Goal-side edges are checked in execution order. Only the actual
             // start may supply existing target contact to the retreat rule.
             return fromStart ? c.edge(from, to) : c.valid(to) && c.edge(to, from);
         },
-        [&] { return c.cancelled(); });
+        [&] { return c.cancelled(); }, consider);
 }
 
 // Approximate Cartesian arc length of one STRAIGHT JOINT-SPACE edge.
@@ -1306,20 +1311,12 @@ PlannedJointPath2D planJointPath2D(std::span<const Joint2D> joints,
             (obstacles.empty() || nearStraight()))
             return best;
 
-        constexpr int variantsPerGoal = 2;
         constexpr int maxRrtCandidates = 4;
         int candidates = 0;
-        for (const auto& goal : goals) {
-            for (int variant = 0; variant < variantsPerGoal; ++variant) {
-                if (c.cancelled() || candidates >= maxRrtCandidates || nearStraight())
-                    break;
-                auto path = connectPath(c, start, goal, rng);
-                if (path.empty()) continue;
-                if (considerDistinct(shorten(c, std::move(path)))) ++candidates;
-            }
-            if (c.cancelled() || candidates >= maxRrtCandidates || nearStraight())
-                break;
-        }
+        connectPaths(c, start, goals, rng, 2, [&](std::vector<Angles> path) {
+            if (considerDistinct(shorten(c, std::move(path)))) ++candidates;
+            return candidates >= maxRrtCandidates || nearStraight();
+        });
         if (c.cancelled()) {
             output.failure = PlanningFailure2D::Cancelled;
             return output;
@@ -1335,7 +1332,6 @@ PlannedJointPath2D planJointPath2D(std::span<const Joint2D> joints,
 
     constexpr int maxIKAttempts = 72;
     constexpr int extraIKAttempts = 12;
-    constexpr int maxRrtSearches = 16;
     constexpr int maxRoutes = 3;
     constexpr double initialRestartRadius = 0.25;
     constexpr double maxRestartRadius = 1.5;
@@ -1343,10 +1339,10 @@ PlannedJointPath2D planJointPath2D(std::span<const Joint2D> joints,
 
     int routes = consider(cartesianGuidedPath(c, start, searchPosition, goal, precision)) ? 1 : 0;
     int attemptLimit = routes > 0 ? extraIKAttempts : maxIKAttempts;
-    int rrtSearches = 0;
     bool foundIKPose = false;
     bool foundSafeGoal = false;
     std::vector<Angles> testedGoals;
+    std::vector<Angles> detourGoals;
     Angles anchor = start;
     double anchorError = (searchPosition - startPoints.back()).length();
     double restartRadius = initialRestartRadius;
@@ -1389,17 +1385,20 @@ PlannedJointPath2D planJointPath2D(std::span<const Joint2D> joints,
             }))
             continue;
         testedGoals.push_back(seed);
-        std::vector<Angles> path;
-        if (c.edge(start, seed)) {
-            path = {start, seed};
-        } else if (rrtSearches < maxRrtSearches) {
-            ++rrtSearches;
-            path = connectPath(c, start, seed, rng);
+        if (!c.edge(start, seed)) {
+            detourGoals.push_back(std::move(seed));
+            continue;
         }
-        if (!consider(shorten(c, std::move(path)))) continue;
+        if (!consider({start, seed})) continue;
         ++routes;
         if (routes == 1)
             attemptLimit = std::min(maxIKAttempts, attempt + 1 + extraIKAttempts);
+    }
+    if (routes < maxRoutes && !nearStraight()) {
+        connectPaths(c, start, detourGoals, rng, 1, [&](std::vector<Angles> path) {
+            if (consider(shorten(c, std::move(path)))) ++routes;
+            return routes >= maxRoutes || nearStraight();
+        });
     }
     if (c.cancelled()) {
         output.failure = PlanningFailure2D::Cancelled;

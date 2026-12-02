@@ -1,18 +1,25 @@
+#include "JointSpaceRrt.hpp"
 #include "robotics/kinematics/ForwardKinematics.hpp"
 #include "robotics/kinematics/PathPlanning2D.hpp"
 #include "robotics/kinematics/SweptCollision2D.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <iostream>
 #include <numbers>
+#include <random>
 #include <span>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace {
 
 using namespace robotics::kinematics;
+using robotics::kinematics::detail::JointAngles;
+using robotics::kinematics::detail::connectJointPaths;
 using robotics::geometry::Circle2D;
 using robotics::geometry::Obstacle2D;
 using robotics::geometry::hasObstacleCollision;
@@ -23,6 +30,44 @@ constexpr double pi = std::numbers::pi;
 
 void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
+}
+
+void checkSharedRrtBudget() {
+    const JointAngles start{0.0};
+    const std::array goals{JointAngles{-1.0}, JointAngles{1.5}};
+    const auto checkedEdge = [](const JointAngles& a, const JointAngles& b, bool forward) {
+        const double from = (forward ? a : b).front();
+        const double to = (forward ? b : a).front();
+        if (from <= -0.75 && to <= -0.75) return true;
+        // The first goal is disconnected. For the other, the gate requires
+        // a shorter edge than the first iteration's connection can make.
+        return from >= 0.0 && from <= to &&
+               (from >= 0.48 || to <= 0.48 || to - from < 0.2);
+    };
+    const auto search = [&](std::size_t budget, std::size_t stopAfter) {
+        std::mt19937 rng{0x526f626fU};
+        std::size_t iterations = 0;
+        std::vector<JointAngles> path;
+        connectJointPaths(start, goals, rng, {budget, budget, 1, 1},
+            [&](std::size_t) {
+                ++iterations;
+                return std::pair{0.5, 0.5};
+            }, checkedEdge, [&] { return iterations >= stopAfter; },
+            [&](std::vector<JointAngles> candidate) {
+                path = std::move(candidate);
+                return true;
+            });
+        require(iterations == std::min(budget, stopAfter),
+                "The RRT iterations must be limited across all goals");
+        return path;
+    };
+    require(search(3, 5).empty(), "The search must stop when the shared budget is exhausted");
+    require(search(4, 3).empty(), "Cancellation must stop a pending detour");
+    const auto path = search(4, 5);
+    require(!path.empty() && path.front() == start && path.back() == goals.back(),
+            "The later goal must keep its progress and connect within the shared budget");
+    for (std::size_t i = 1; i < path.size(); ++i)
+        require(checkedEdge(path[i - 1], path[i], true), "The resumed path must use checked edges");
 }
 
 void checkRedundantDetour() {
@@ -162,6 +207,7 @@ void checkSearchDiagnostics() {
 
 int main() {
     try {
+        checkSharedRrtBudget();
         checkRedundantDetour();
         checkOtherBranchIsNotReachable();
         checkSearchDiagnostics();

@@ -52,10 +52,10 @@ percentage improvement. CTest is a correctness gate, not a microbenchmark.
 
 ### 2D-E architecture decision
 
-The open RRT growth-budget item can be implemented in `connectPath()`
-and the search loops in `planJointPath2D()`. The GUI worker and CLI
-scenario replay already call this planner through `PlanningScenario2D`.
-The existing module boundaries fit that work.
+The 2D planner shares the RRT growth budget in `connectPaths()` and
+uses the existing joint-space search in `JointSpaceRrt.hpp`. The search
+keeps its trees between turns. The GUI worker and CLI scenario replay
+call `planJointPath2D()` through the existing `PlanningScenario2D` boundary.
 
 Trajectory preparation and `PlannedMotion2D` both call `splineArcClear()`
 with a scene context for joint limits, obstacles and target-shaft
