@@ -1,5 +1,6 @@
 #include "robotics/kinematics/PlanningScenario2D.hpp"
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <cstddef>
@@ -19,13 +20,13 @@ namespace {
 
 namespace fs = std::filesystem;
 constexpr std::string_view magic = "RARMPLAN2D";
-constexpr std::size_t version = 1;
+constexpr std::size_t straightPassageVersion = 2;
 
 // Keep the on-disk joint and settings order in one place. Binding every
 // member makes a change to the input aggregates require a codec review.
 auto jointValues(auto& joint, auto& limit) {
     auto& [length, angle, velocity, radius] = joint;
-    auto& [lower, upper, speed, acceleration] = limit;
+    auto& [lower, upper, speed, acceleration, straightPassage] = limit;
     return std::tie(length, angle, velocity, radius, lower, upper, speed, acceleration);
 }
 
@@ -84,10 +85,18 @@ std::size_t readCount(std::istream& in) {
 }
 
 void writeScenario(std::ostream& out, const PlanningScenario2D& scenario) {
-    out << magic << ' ' << version << "\nJOINTS " << scenario.joints.size() << '\n';
+    const bool includeStraightPassage = std::any_of(scenario.limits.begin(), scenario.limits.end(),
+        [](const JointLimits2D& limit) { return limit.allowStraightPassage; });
+    out << magic << ' ' << (includeStraightPassage ? straightPassageVersion : 1)
+        << "\nJOINTS " << scenario.joints.size() << '\n';
     for (std::size_t i = 0; i < scenario.joints.size(); ++i) {
         out << "J";
-        writeValues(out, jointValues(scenario.joints[i], scenario.limits[i]));
+        const auto& limits = scenario.limits[i];
+        const auto values = jointValues(scenario.joints[i], limits);
+        if (includeStraightPassage)
+            writeValues(out, std::tuple_cat(values, std::tie(limits.allowStraightPassage)));
+        else
+            writeValues(out, values);
     }
 
     out << "SETTINGS";
@@ -214,7 +223,9 @@ PlanningScenario2D loadPlanningScenario2D(const fs::path& path) {
     std::ifstream in(path);
     if (!in) throw std::runtime_error("Could not open planning scenario");
     in.imbue(std::locale::classic());
-    if (readWord(in) != magic || readCount(in) != version)
+    const auto tag = readWord(in);
+    const auto version = readCount(in);
+    if (tag != magic || version < 1 || version > straightPassageVersion)
         throw std::runtime_error("Unsupported planning scenario format or version");
 
     PlanningScenario2D scenario;
@@ -229,6 +240,8 @@ PlanningScenario2D loadPlanningScenario2D(const fs::path& path) {
         Joint2D joint{};
         JointLimits2D limit{};
         readValues(in, jointValues(joint, limit));
+        if (version == straightPassageVersion)
+            readValues(in, std::tie(limit.allowStraightPassage));
         scenario.joints.push_back(joint);
         scenario.limits.push_back(limit);
     }

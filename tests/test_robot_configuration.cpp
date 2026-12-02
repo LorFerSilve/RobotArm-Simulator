@@ -41,6 +41,13 @@ int main() {
     changed[1].limits.minAngle = -3.0;
     changed[1].limits.maxAngle = 0.5;
     test(rejects(changed), "reject elbow branch crossing zero");
+    changed[1].limits.allowStraightPassage = true;
+    changed[1].initialAngle = 0.0;
+    const auto straight = makeRobot2D(changed);
+    test(straight.limits[1].allowStraightPassage && straight.joints[1].angle == 0.0,
+         "a straight-capable elbow accepts an initial straight pose and limits on both sides");
+    changed[1].limits.maxAngle = pi;
+    test(rejects(changed), "a straight-capable elbow must still respect the folding margin");
     changed = config;
     changed[1].limits.maxAngularSpeed = 0.0;
     test(rejects(changed), "reject zero speed");

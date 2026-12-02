@@ -5,8 +5,10 @@
 #include "robotics/kinematics/ToolTask2D.hpp"
 #include "robotics/math/Vec2.hpp"
 
+#include <cstddef>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace robotics::kinematics {
@@ -28,14 +30,20 @@ struct MotionSettings2D {
     std::optional<ToolTask2D> toolTask{};
 };
 
-// Per-joint constraints. The shoulder may rotate through zero. Planning
-// restricts the other joints to the interval of their starting branch.
+// Per-joint constraints. Internal joints use the starting branch by default.
 struct JointLimits2D {
     double minAngle;               // radians
     double maxAngle;               // radians
     double maxAngularSpeed;        // rad/s
     double maxAngularAcceleration; // rad/s^2
+    bool allowStraightPassage{};    // Internal joint can pass through zero in planned motion.
 };
+
+// Intersect the hardware limits with the permitted interval for planned motion.
+// An incompatible starting branch and limits can produce an empty interval.
+[[nodiscard]] std::pair<double, double> plannedJointRange2D(
+    std::size_t index, double startAngle, const JointLimits2D& limits,
+    const MotionSettings2D& settings) noexcept;
 
 struct MotionStatus2D {
     double positionError{}; // distance to the originally requested target, m

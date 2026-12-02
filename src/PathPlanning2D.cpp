@@ -86,18 +86,8 @@ struct SearchContext {
             targetApproachClear(points, target, settings.targetClearance, linkRadii);
     }
 
-    // Each internal joint can move in one connected interval. Even if raw
-    // limits include both signs, reaching the other branch would cross the
-    // forbidden straight or folded configurations.
     [[nodiscard]] std::pair<double, double> angleRange(std::size_t i) const {
-        const auto& limit = limits[i];
-        if (i == 0) return {limit.minAngle, limit.maxAngle};
-        if (std::signbit(joints[i].angle)) {
-            return {std::max(limit.minAngle, -pi + settings.foldClearance),
-                    std::min(limit.maxAngle, -settings.jointClearance)};
-        }
-        return {std::max(limit.minAngle, settings.jointClearance),
-                std::min(limit.maxAngle, pi - settings.foldClearance)};
+        return plannedJointRange2D(i, joints[i].angle, limits[i], settings);
     }
 
     [[nodiscard]] bool validJointAngles(const Angles& q) const {
@@ -350,13 +340,13 @@ struct TwoLinkPose {
     double elbow;
 };
 
-std::optional<TwoLinkPose> twoLinkPose(const SearchContext& c, math::Vec2 target) {
+std::optional<TwoLinkPose> twoLinkPose(const SearchContext& c, math::Vec2 target, bool negative) {
     const double first = c.joints[0].length;
     const double second = c.joints[1].length;
     const auto [low, high] = c.angleRange(1);
-    const bool negative = std::signbit(c.joints[1].angle);
-    const double minBend = negative ? -high : low;
+    const double minBend = std::max(0.0, negative ? -high : low);
     const double maxBend = negative ? -low : high;
+    if (maxBend < minBend) return std::nullopt;
     const auto reachAt = [first, second](double bend) {
         return std::hypot(first + second * std::cos(bend), second * std::sin(bend));
     };
@@ -384,6 +374,12 @@ std::optional<TwoLinkPose> twoLinkPose(const SearchContext& c, math::Vec2 target
     const double shoulder = std::atan2(target.y, target.x) -
         std::atan2(second * std::sin(elbow), first + second * std::cos(elbow));
     return TwoLinkPose{shoulder, elbow};
+}
+
+std::array<std::optional<TwoLinkPose>, 2> twoLinkPoses(const SearchContext& c, math::Vec2 target) {
+    const bool negative = std::signbit(c.joints[1].angle);
+    return {twoLinkPose(c, target, negative), c.limits[1].allowStraightPassage ?
+            twoLinkPose(c, target, !negative) : std::nullopt};
 }
 
 // Prefer a Cartesian straight-line motion whenever its inverse-kinematics
@@ -415,18 +411,19 @@ std::optional<TwoLinkPose> twoLinkPose(const SearchContext& c, math::Vec2 target
         const auto nextTarget = origin + (target - origin) * fraction;
         Angles next;
         if (c.joints.size() == 2) {
-            const auto pose = twoLinkPose(c, nextTarget);
-            if (!pose) return {};
-            const double turn = std::round((current[0] - pose->shoulder) / fullTurn);
             double best = std::numeric_limits<double>::infinity();
-            for (int offset = -3; offset <= 3; ++offset) {
-                Angles candidate{pose->shoulder + fullTurn * (turn + offset), pose->elbow};
-                if (!c.validRobot(candidate) || !c.edge(current, candidate))
-                    continue;
-                const double motion = distanceSquared(current, candidate);
-                if (motion < best) {
-                    best = motion;
-                    next = std::move(candidate);
+            for (const auto& pose : twoLinkPoses(c, nextTarget)) {
+                if (!pose) continue;
+                const double turn = std::round((current[0] - pose->shoulder) / fullTurn);
+                for (int offset = -3; offset <= 3; ++offset) {
+                    Angles candidate{pose->shoulder + fullTurn * (turn + offset), pose->elbow};
+                    if (!c.validRobot(candidate) || !c.edge(current, candidate))
+                        continue;
+                    const double motion = distanceSquared(current, candidate);
+                    if (motion < best) {
+                        best = motion;
+                        next = std::move(candidate);
+                    }
                 }
             }
             if (next.empty()) return {};
@@ -1305,24 +1302,25 @@ PlannedJointPath2D planJointPath2D(std::span<const Joint2D> joints,
         // The closed-form IK solution is periodic in the shoulder angle.
         // A short shoulder rotation may sweep an intermediate link across the
         // target, while the equivalent angle +/- 2*pi is collision-free.
-        // Preserve the elbow branch (switching branches would require
-        // crossing a forbidden straight/folded configuration).
-        const auto pose = twoLinkPose(c, target);
-        if (!pose) {
+        // The elbow's planned range determines which branches can be reached.
+        const auto poses = twoLinkPoses(c, target);
+        if (!poses.front() && !poses.back()) {
             output.failure = PlanningFailure2D::OutOfReach;
             return output;
         }
-        const double nearestTurn = std::round((start[0] - pose->shoulder) / fullTurn);
-
         std::vector<Angles> goals;
-        for (int offset = -3; offset <= 3; ++offset) {
-            const double angle = pose->shoulder + (nearestTurn + offset) * fullTurn;
-            const double shoulder = std::clamp(angle, limits[0].minAngle, limits[0].maxAngle);
-            Angles candidate{shoulder, pose->elbow};
-            if (c.valid(candidate) &&
-                (target - c.positions(candidate).back()).length() <= settings.positionTolerance &&
-                std::find(goals.begin(), goals.end(), candidate) == goals.end())
-                goals.push_back(std::move(candidate));
+        for (const auto& pose : poses) {
+            if (!pose) continue;
+            const double nearestTurn = std::round((start[0] - pose->shoulder) / fullTurn);
+            for (int offset = -3; offset <= 3; ++offset) {
+                const double angle = pose->shoulder + (nearestTurn + offset) * fullTurn;
+                const double shoulder = std::clamp(angle, limits[0].minAngle, limits[0].maxAngle);
+                Angles candidate{shoulder, pose->elbow};
+                if (c.valid(candidate) &&
+                    (target - c.positions(candidate).back()).length() <= settings.positionTolerance &&
+                    std::find(goals.begin(), goals.end(), candidate) == goals.end())
+                    goals.push_back(std::move(candidate));
+            }
         }
         std::sort(goals.begin(), goals.end(),
                   [&](const Angles& a, const Angles& b) {

@@ -10,7 +10,7 @@ A modular C++20 robotic arm simulator with custom kinematics, Jacobian-based mot
 - Fixed-timestep joint simulation using joint velocities.
 - Analytic 2 x N Jacobian, Cartesian end-effector velocity, and 2-joint determinant.
 - Custom damped least-squares inverse kinematics, velocity limiting, and target tolerance.
-- Collision-aware GUI motion: analytic two-link IK with a stable elbow branch, angular speed/acceleration caps, joint clearance, nonadjacent-link collision checks, and extra target-object/folding safeguards.
+- Collision-aware GUI motion with analytic two-link IK, configurable elbow passage, motion bounds, and link, obstacle and target checks.
 - CLI frame telemetry, planning-scenario replay and 40 automatic tests using CTest.
 - Interactive 2D GUI, using raylib **only** for display and input: target selection by mouse, real-time telemetry, pause/reset, grid and zoom.
 - Interactive 3D demo with a free-fly camera, certified route playback and an end-effector trace.
@@ -71,9 +71,9 @@ The 2D GUI uses 60 Hz fixed-step simulation and a 60 FPS rendering target. Rende
 
 The right panel shows target and tip coordinates, Cartesian speed, goal error, simulation time, per-joint angles and angular velocities.
 
-The two-link planner preserves the elbow branch. A geometrically reachable
-pose within the position tolerance is accepted if it meets the joint and
-collision constraints. The bounded search reports **NO SAFE PATH FOUND**
+The two-link planner uses the configured elbow range. A geometrically
+reachable pose within the position tolerance is accepted if it meets the
+joint and collision constraints. The bounded search reports **NO SAFE PATH FOUND**
 if it cannot find a route. **EMERGENCY STOP** identifies an execution
 step that was rejected or a manual emergency stop.
 
@@ -318,8 +318,21 @@ before activating them. In addition to the existing geometric safeguards,
 the motion controller now enforces each joint's configured range, speed,
 and acceleration caps (up to the engine's global caps).
 
-Robot configurations keep each internal joint within one safe positive or
-negative elbow branch, with margins from fully folded and straight poses.
+### Controlled elbow reconfiguration
+
+Internal joints use their starting elbow branch by default. In **CONFIG**,
+select a joint after the shoulder and turn **Straight passage (0 deg)** on.
+Set its minimum and maximum angles on opposite sides of zero to allow a
+branch change. Select **APPLY & RESET ROBOT**, then **Space** to resume.
+
+A straight-capable joint uses its configured range within the folding
+margin. The two-link planner considers both permitted IK solutions. Redundant
+arms can also search across zero for the joints where passage is enabled.
+Every planned passage uses the existing swept collision checks, joint limits,
+and speed, acceleration and jerk bounds. If the straight pose lies in a
+blocked corridor, the planner can only offer a route when it finds a clear
+way through the configured range. The C++ setting is
+`JointLimits2D::allowStraightPassage`.
 
 ## Recovery planning for redundant arms (3+ joints)
 
@@ -394,8 +407,8 @@ a bounded RRT search can still fail to find some feasible paths, so
 A two-joint arm may reach a Cartesian target safely even when the **shortest
 shoulder rotation** would sweep the first link through that target. The
 two-joint planner now enumerates equivalent analytical IK poses whose
-shoulder angles differ by whole turns (`2*pi`), retaining the configured
-elbow branch and individual joint limits. It checks direct joint-space
+shoulder angles differ by whole turns (`2*pi`) within the configured ranges.
+It checks direct joint-space
 transitions first, then tries the existing RRT-Connect fallback if necessary.
 
 For example, from an arm with 4 m and 2 m links at end-effector position
@@ -405,10 +418,9 @@ opposite direction can instead reach the target safely. This case is
 verified in `test_two_joint_detour.cpp`, including the executed motion,
 target clearance, speed and acceleration limits.
 
-A route involving an extra revolution is only accepted if the configured
-shoulder rotation range actually permits it. The planner does not silently
-cross joint limits, reverse the elbow branch, or relax target collision
-constraints. Target planning runs when the mouse button is released.
+A route involving an extra revolution must fit the configured shoulder
+rotation range and pass the target collision checks. Target planning runs
+when the mouse button is released.
 
 ## Five-joint waypoint follower and test presets
 
@@ -596,7 +608,7 @@ The planner compares at most three prepared routes and can stop early near
 the straight-line distance.
 
 IK, RRT and spline joint coordinates use the intersection of the configured
-limits and the starting branch's clearance interval. The spline's control
+limits and the permitted interval for that joint. The spline's control
 points keep each joint coordinate inside that interval between samples.
 
 The GUI distinguishes `IK SEARCH BUDGET EXHAUSTED` (no pose within
@@ -790,8 +802,9 @@ The CLI reports the waypoint count, final error and trajectory duration or
 the reason planning failed. Exit code 0 means a path was found, 1 means no path
 was found, and 2 indicates invalid arguments, an unreadable file or invalid
 planning inputs.
-The versioned text file preserves full precision for replanning with the same
-build. Use **SAVE SESSION** for frame-by-frame playback.
+The versioned text file preserves full precision for replanning with the
+same build. Version 1 stores branch-locked joints. Version 2 records which
+joints allow straight passage. Use **SAVE SESSION** for frame-by-frame playback.
 
 The `PlanningSafetyProperties2D` regression exercises a saved tool
 approach through an open or pinched passage, including controlled

@@ -636,11 +636,21 @@ void drawConfigurator(int x, int height, std::vector<JointDefinition2D>& draft,
         }
         y += 40;
     }
+    if (selected > 0) {
+        DrawText("Straight passage (0 deg)", left, y + 3, 14, muted);
+        if (button(left + 233, y - 5, 72, 27, item.limits.allowStraightPassage ? "ON" : "OFF",
+                   mouse, click)) {
+            item.limits.allowStraightPassage = !item.limits.allowStraightPassage;
+            feedback = "Changes pending: press APPLY";
+        }
+        y += 38;
+    }
     y += 10;
     if (button(left, y, 305, 35, "APPLY & RESET ROBOT", mouse, click))
         applyRequested = true;
     y += 46;
-    DrawText("Invalid edits are rejected on APPLY.", left, y, 13, muted);
+    DrawText(selected > 0 && item.limits.allowStraightPassage ? "Set limits across 0 to switch sides." :
+             "Invalid edits are rejected on APPLY.", left, y, 13, muted);
     y += 23;
     if (!feedback.empty()) {
         const std::string line = feedback.substr(0, 41);
@@ -952,6 +962,7 @@ int main() {
     using robotics::kinematics::forwardKinematics;
     using robotics::kinematics::endEffectorJacobian;
     using robotics::kinematics::endEffectorVelocity;
+    using robotics::kinematics::plannedJointRange2D;
 
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT);
     InitWindow(initialWidth, initialHeight, "RobotArm Simulator - 2D");
@@ -1265,16 +1276,17 @@ int main() {
         for (const auto& joint : displayJoints) displayReach += joint.length;
         const double tolerance = motionSettings.positionTolerance;
         bool unreachable = radius - displayReach > tolerance;
-        if (displayJoints.size() == 2) {
-            const double margin = motionSettings.jointClearance;
+        if (!playback && displayJoints.size() == 2) {
+            const auto [low, high] = plannedJointRange2D(1, displayJoints[1].angle,
+                                                         robot.limits[1], motionSettings);
+            const double minBend = std::abs(std::clamp(0.0, low, high));
+            const double maxBend = std::max(std::abs(low), std::abs(high));
             const double innerRadius = std::hypot(displayJoints[0].length +
-                displayJoints[1].length *
-                std::cos(std::numbers::pi - motionSettings.foldClearance),
-                displayJoints[1].length *
-                std::sin(std::numbers::pi - motionSettings.foldClearance));
+                displayJoints[1].length * std::cos(maxBend),
+                displayJoints[1].length * std::sin(maxBend));
             const double outerRadius = std::hypot(displayJoints[0].length +
-                displayJoints[1].length * std::cos(margin),
-                displayJoints[1].length * std::sin(margin));
+                displayJoints[1].length * std::cos(minBend),
+                displayJoints[1].length * std::sin(minBend));
             unreachable = innerRadius - radius > tolerance ||
                           radius - outerRadius > tolerance;
         }

@@ -37,17 +37,11 @@ Robot2D makeRobot2D(std::span<const JointDefinition2D> definition,
             part.initialAngle < bounds.minAngle || part.initialAngle > bounds.maxAngle)
             throw std::invalid_argument("Invalid link geometry, initial angle or joint limits");
 
-        // Stay within the selected elbow branch; self-folding would allow
-        // adjacent links to overlap and invalidate the current controller.
-        if (i > 0) {
-            const double m = settings.jointClearance;
-            const bool positive = bounds.minAngle >= m &&
-                                  bounds.maxAngle <= std::numbers::pi - settings.foldClearance;
-            const bool negative = bounds.minAngle >= -std::numbers::pi + settings.foldClearance &&
-                                  bounds.maxAngle <= -m;
-            if (!positive && !negative)
-                throw std::invalid_argument("Internal joint limits must stay on one safe elbow branch");
-        }
+        const auto [lower, upper] = plannedJointRange2D(i, part.initialAngle, bounds, settings);
+        if (bounds.minAngle < lower || bounds.maxAngle > upper)
+            throw std::invalid_argument(bounds.allowStraightPassage ?
+                "Internal joint limits exceed the folding margin" :
+                "Internal joint limits must stay on one safe elbow branch");
         result.joints.push_back({part.length, part.initialAngle, 0.0, part.linkRadius});
         result.limits.push_back(bounds);
     }

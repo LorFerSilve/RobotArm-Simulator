@@ -13,6 +13,19 @@
 #include <vector>
 
 namespace robotics::kinematics {
+
+std::pair<double, double> plannedJointRange2D(std::size_t index, double startAngle,
+                                               const JointLimits2D& limits,
+                                               const MotionSettings2D& settings) noexcept {
+    if (index == 0) return {limits.minAngle, limits.maxAngle};
+    const double foldLimit = std::numbers::pi - settings.foldClearance;
+    if (limits.allowStraightPassage)
+        return {std::max(limits.minAngle, -foldLimit), std::min(limits.maxAngle, foldLimit)};
+    if (std::signbit(startAngle))
+        return {std::max(limits.minAngle, -foldLimit), std::min(limits.maxAngle, -settings.jointClearance)};
+    return {std::max(limits.minAngle, settings.jointClearance), std::min(limits.maxAngle, foldLimit)};
+}
+
 namespace {
 constexpr double pi = std::numbers::pi;
 constexpr double twicePi = 2.0 * pi;

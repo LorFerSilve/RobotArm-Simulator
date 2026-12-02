@@ -142,6 +142,8 @@ void checkBlockedCapture(const fs::path& path) {
     savePlanningScenario2D(path, blocked);
     const auto loaded = loadPlanningScenario2D(path);
     require(!loaded.settings.targetObject && !loaded.settings.toolTask, "Position goal lost");
+    require(!loaded.limits[0].allowStraightPassage && !loaded.limits[1].allowStraightPassage,
+            "A legacy scenario must retain branch locking");
     const auto replayed = planJointPath2D(loaded);
     require(!replayed.found() && replayed.failure == PlanningFailure2D::GoalInObstacle,
             "Replanning must preserve a blocked-goal diagnosis");
@@ -155,6 +157,23 @@ void checkBlockedCapture(const fs::path& path) {
     }
     require(rejected && samePoint(loadPlanningScenario2D(path).target, loaded.target),
             "A failed save replaced the previous capture");
+}
+
+void checkStraightPassageCapture(const fs::path& path) {
+    PlanningScenario2D scenario{
+        .joints = {{1.25, 0.0}, {1.0, -0.7}},
+        .limits = {{-0.08, 0.08, 1.3, 4.0}, {-1.1, 1.1, 1.0, 2.7, true}}
+    };
+    auto goal = scenario.joints;
+    goal[1].angle = 0.7;
+    scenario.target = forwardKinematics(goal).back();
+    savePlanningScenario2D(path, scenario);
+    const auto loaded = loadPlanningScenario2D(path);
+    require(!loaded.limits[0].allowStraightPassage && loaded.limits[1].allowStraightPassage,
+            "The capture must retain which joint may pass through zero");
+    const auto crossing = planJointPath2D(loaded);
+    require(crossing.found() && crossing.waypoints.back()[1] > 0.6,
+            "Replanning a capture must reproduce the permitted branch change");
 }
 
 void requireRejected(const fs::path& path, const std::string& content, const char* message) {
@@ -178,7 +197,7 @@ void checkMalformed(const fs::path& path) {
         std::ifstream in(path);
         good.assign(std::istreambuf_iterator<char>(in), {});
     }
-    requireRejected(path, "RARMPLAN2D 2" + good.substr(good.find('\n')),
+    requireRejected(path, "RARMPLAN2D 3" + good.substr(good.find('\n')),
                     "Unknown scenario version accepted");
     requireRejected(path, "RARMPLAN2D 1\nJOINTS 4294967295\n",
                     "Truncated scenario accepted");
@@ -196,6 +215,7 @@ int main() {
         require(fs::create_directory(directory), "Could not create scenario test directory");
         try {
             checkToolCapture(path);
+            checkStraightPassageCapture(path);
             checkBlockedCapture(path);
             checkMalformed(path);
         } catch (...) {

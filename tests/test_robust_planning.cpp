@@ -194,6 +194,85 @@ void checkOtherBranchIsNotReachable() {
             "A valid pose on the disconnected branch must not qualify as an IK goal");
     const auto admissible = planJointPath2D(otherBranch, limits, target);
     require(admissible.found(), "The same Cartesian goal is valid on the other branch");
+
+    auto enabled = limits;
+    enabled[1].allowStraightPassage = true;
+    const auto crossing = planJointPath2D(arm, enabled, target);
+    require(crossing.found() && crossing.waypoints.back()[1] < -0.14,
+            "Redundant IK must find the other branch when its elbow may pass straight");
+}
+
+void checkStraightPassage() {
+    constexpr std::array<Joint2D, 2> start{{{1.25, 0.0, 0.0, 0.03}, {1.0, -0.7, 0.0, 0.025}}};
+    std::array<JointLimits2D, 2> limits{{{-0.08, 0.08, 1.3, 4.0}, {-1.1, 1.1, 1.0, 2.7}}};
+    auto goal = start;
+    goal[1].angle = 0.7;
+    const auto target = forwardKinematics(goal).back();
+    MotionSettings2D settings;
+    settings.obstacleClearance = 0.025;
+    require(!planJointPath2D(start, limits, target, settings).found(),
+            "The default elbow must stay in its starting branch even with broad limits");
+    limits[1].allowStraightPassage = true;
+    const auto plan = planJointPath2D(start, limits, target, settings);
+    require(plan.found() && plan.waypoints.back()[1] > 0.6 && plan.trajectoryDuration > 0.0,
+            "A straight-capable elbow must plan the reachable opposite-branch pose");
+
+    const auto straight = planJointPath2D(start, limits, {2.25, 0.0}, settings);
+    require(straight.found() && std::abs(straight.waypoints.back()[1]) < 1e-8,
+            "The planner must be able to end in the exact straight pose");
+    auto straightPose = start;
+    straightPose[1].angle = 0.0;
+    require(planJointPath2D(straightPose, limits, target, settings).found(),
+            "Planning must be possible from rest at the branch boundary");
+
+    constexpr double dt = 1.0 / 60.0;
+    auto pose = start;
+    PlannedMotion2D follower;
+    follower.usePlan(plan, target);
+    std::array<double, 2> previousAcceleration{};
+    bool reached = false;
+    for (int frame = 0; frame < 600 && !reached; ++frame) {
+        const auto previous = pose;
+        const auto status = follower.advance(pose, limits, dt, settings);
+        require(!status.blocked, "Certified joint-space motion must execute across zero");
+        for (std::size_t j = 0; j < pose.size(); ++j) {
+            const double acceleration = (pose[j].angularVelocity - previous[j].angularVelocity) / dt;
+            require(pose[j].angle >= limits[j].minAngle && pose[j].angle <= limits[j].maxAngle &&
+                    std::abs(pose[j].angularVelocity) <= limits[j].maxAngularSpeed + 1e-8 &&
+                    std::abs(acceleration) <= limits[j].maxAngularAcceleration + 1e-7 &&
+                    std::abs(acceleration - previousAcceleration[j]) <= settings.maxAngularJerk * dt + 1e-7,
+                    "Branch passage must respect joint, speed, acceleration and jerk limits");
+            previousAcceleration[j] = acceleration;
+        }
+        reached = status.reached;
+    }
+    require(reached && pose[1].angle > 0.6 &&
+            (forwardKinematics(pose).back() - target).length() <= settings.positionTolerance,
+            "The follower must finish on the other side at the requested tool position");
+
+    // At zero elbow angle the arm reaches the circle for every permitted
+    // shoulder angle. Both endpoint shapes still fit on opposite sides.
+    const std::array<Obstacle2D, 1> scene{Circle2D{{2.05, 0.0}, 0.22}};
+    const auto radii = linkRadii2D(start);
+    require(!hasObstacleCollision(forwardKinematics(start), scene, settings.obstacleClearance, radii) &&
+            !hasObstacleCollision(forwardKinematics(goal), scene, settings.obstacleClearance, radii),
+            "The blocked passage fixture must have clear endpoints");
+    const auto blocked = planJointPath2D(start, limits, target, settings, scene);
+    require(!blocked.found() && blocked.failure == PlanningFailure2D::PathSearchExhausted,
+            "Enabling straight passage must not authorize crossing an obstacle");
+
+    pose = start;
+    follower.usePlan(plan, target);
+    for (int frame = 0; frame < 600; ++frame) {
+        const auto previous = pose;
+        if (follower.advance(pose, limits, dt, settings, scene).blocked) {
+            require(follower.failureReason() == PlanningFailure2D::UnsafeMotionStep &&
+                    pose[0].angle == previous[0].angle && pose[1].angle == previous[1].angle &&
+                    pose[1].angle < 0.0, "A blocked passage must stop before changing the pose");
+            return;
+        }
+    }
+    throw std::runtime_error("A previously clear route must be stopped at the blocked passage");
 }
 
 void checkSearchDiagnostics() {
@@ -234,6 +313,7 @@ int main() {
         checkSharedRrtBudget();
         checkRedundantDetour();
         checkOtherBranchIsNotReachable();
+        checkStraightPassage();
         checkSearchDiagnostics();
     } catch (const std::exception& error) {
         std::cerr << "FAILED: " << error.what() << '\n';

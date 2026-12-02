@@ -73,8 +73,11 @@ completeness and real-time replanning are not yet guaranteed.
       clearance and derivative bounds.
 - [x] Preserve position, velocity and acceleration while braking the
       previous plan, then replan from rest for the latest target.
-- [ ] Support controlled reconfiguration when feasible (including elbow-branch
-      transitions in a future joint/geometry model).
+- [x] Support controlled elbow reconfiguration for internal joints with
+      straight passage enabled. Certify the motion through zero against
+      joint and motion limits and collision checks. Expose the setting in
+      the robot editor and preserve it in planning scenarios.
+      [Controlled elbow reconfiguration](../README.md#controlled-elbow-reconfiguration)
 - [ ] Add replanning and safe stopping around moving obstacles.
 
 ### Phase 4 — Diagnostics and analysis
@@ -247,9 +250,10 @@ These milestones established the 2D baseline for Phase 5.
 4. **Path corners may stop briefly**: the planner tries progressively
    smaller tangents when a quintic arc cannot be certified clear. If all
    rounded candidates are rejected, the waypoint uses a rest-to-rest turn.
-5. **Internal elbow-branch restriction**: internal joint ranges currently
-   exclude the straight/folded poses; some physically possible transitions
-   would require a more detailed geometric contact model.
+5. **Internal elbow branches**: each joint uses its starting branch by
+   default. Straight passage lets a joint with limits on both sides of zero
+   use a certified route between branches. The folding margin applies to
+   either branch.
 6. **Windows build layout**: Ninja commonly writes `build/robot_gui.exe`,
    while a Visual Studio multi-config generator writes
    `build/Debug/robot_gui.exe`. This is expected, not a simulator bug.
