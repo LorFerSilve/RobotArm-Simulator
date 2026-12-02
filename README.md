@@ -86,8 +86,13 @@ launch the 3D window with the following command.
 .\build\Debug\robot_gui_3d.exe
 ```
 
-The demo opens with a three-link arm, a sphere and a goal. Select **Plan path**
-to calculate and preview the arm's detour, then **Replay** to watch it again.
+The demo opens with a three-joint arm, a sphere and a goal. The base rotates
+about a vertical axis. The shoulder and elbow each rotate about a horizontal
+hinge axis and bend in the same vertical plane, which follows the base. The
+cylindrical hinge pins show the rotation axes during movement.
+
+Select **Plan path** to calculate and preview the arm's detour, then **Replay**
+to watch it again.
 The arm interpolates the collision-certified linear joint-space segments on
 a display clock. The green trace shows the sampled end-effector path.
 
@@ -96,7 +101,8 @@ a display clock. The green trace shows the sampled end-effector path.
 | Hold right mouse button and move the mouse | Look around |
 | `Z` / `S` | Fly forward / backward along the viewing direction |
 | `Q` / `D` | Move left / right |
-| `A` / `E` | Move up / down along the world's vertical axis |
+| `A` or `Space` | Fly up along the world's vertical axis |
+| `E` | Fly down along the world's vertical axis |
 | `F` or **Focus** | Return to the view of the arm and obstacle |
 
 The camera reads the active keyboard layout when the window opens and when

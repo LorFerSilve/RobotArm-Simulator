@@ -17,6 +17,7 @@ namespace {
 using robotarm::demo::DemoCamera3D;
 using robotarm::demo::DemoScene3D;
 using robotarm::demo::RoutePreview3D;
+using robotarm::demo::cameraClimbInput;
 using robotics::geometry::Sphere3D;
 using robotics::kinematics::forwardKinematics3D;
 using robotics::math::Transform3D;
@@ -34,6 +35,7 @@ constexpr Color routeColor{98, 212, 173, 255};
 constexpr Color obstacleColor{171, 83, 47, 255};
 constexpr Color obstacleLines{244, 154, 96, 255};
 constexpr Color linkColor{106, 175, 231, 255};
+constexpr Color jointHousing{63, 117, 156, 255};
 constexpr Color jointColor{203, 222, 241, 255};
 constexpr int headerHeight = 62;
 constexpr int footerHeight = 42;
@@ -80,8 +82,8 @@ void updateCamera(DemoCamera3D& camera, const CameraKeys& keys, double dt,
     const auto input = [](int positive, int negative) {
         return static_cast<int>(IsKeyDown(positive)) - static_cast<int>(IsKeyDown(negative));
     };
-    camera.move(input(keys.forward, keys.backward), input(keys.right, keys.left),
-                input(keys.up, keys.down), dt);
+    const int climb = cameraClimbInput(IsKeyDown(keys.up), IsKeyDown(KEY_SPACE), IsKeyDown(keys.down));
+    camera.move(input(keys.forward, keys.backward), input(keys.right, keys.left), climb, dt);
 }
 
 void drawGround() {
@@ -96,10 +98,49 @@ void drawGround() {
     DrawLine3D({0.0F, 0.005F, 0.0F}, {0.0F, 0.005F, -3.0F}, {71, 118, 166, 255});
 }
 
+void drawCylinder(Vec3 from, Vec3 to, double fromRadius, double toRadius, int sides, Color color) {
+    DrawCylinderEx(toView(from), toView(to), static_cast<float>(fromRadius),
+                   static_cast<float>(toRadius), sides, color);
+}
+
+void drawArm(const DemoScene3D& scene, std::span<const Transform3D> frames) {
+    const auto& radii = scene.collision.linkRadii;
+    const auto base = frames[0].translation();
+    const auto up = frames[0].applyDirection(scene.start[0].axis);
+    const auto shoulder = frames[1].translation();
+    const auto baseFoot = base + up * 0.065;
+    const auto turntable = base + up * 0.14;
+    drawCylinder(base, baseFoot, 0.98 * radii[0], 0.98 * radii[0], 32, jointHousing);
+    drawCylinder(baseFoot, turntable, 0.83 * radii[0], 0.83 * radii[0], 32, jointColor);
+    drawCylinder(turntable, shoulder, 0.75 * radii[0], 0.57 * radii[0], 24, jointHousing);
+
+    // The marker is attached to the part of the base that turns with the shoulder.
+    const auto marker = turntable + frames[1].applyDirection({0.69 * radii[0], 0.0, 0.0});
+    drawCylinder(marker + up * 0.03, marker + up * 0.14,
+                 0.09 * radii[0], 0.09 * radii[0], 8, accent);
+
+    for (std::size_t i = 1; i < scene.start.size(); ++i) {
+        const auto pivot = frames[i].translation();
+        const auto shaftEnd = frames[i + 1].applyPoint({-0.045, 0.0, 0.0});
+        const double radius = radii[i];
+        drawCylinder(pivot, shaftEnd, 0.65 * radius, 0.51 * radius, 8, linkColor);
+
+        // Joint axes are local to the parent frame. Keep each housing inside its link capsule.
+        const auto axis = frames[i].applyDirection(scene.start[i].axis) * radius;
+        drawCylinder(pivot - axis * 0.50, pivot + axis * 0.50, 0.80 * radius, 0.80 * radius, 24, jointHousing);
+        drawCylinder(pivot - axis * 0.64, pivot + axis * 0.64, 0.64 * radius, 0.64 * radius, 24, jointColor);
+        drawCylinder(pivot - axis * 0.74, pivot + axis * 0.74, 0.31 * radius, 0.31 * radius, 12, border);
+    }
+
+    const auto& tool = frames.back();
+    const auto tip = tool.translation();
+    const auto toolAxis = tool.applyDirection({1.0, 0.0, 0.0});
+    drawCylinder(tip - toolAxis * 0.09, tip, 0.72 * radii.back(), 0.72 * radii.back(), 16, jointColor);
+}
+
 void drawScene(const DemoScene3D& scene, std::span<const Transform3D> frames,
                Vector3 goal, std::span<const Vector3> trace) {
     drawGround();
-    DrawCylinder({0.0F, 0.0F, 0.0F}, 0.22F, 0.27F, 0.09F, 28, border);
     const auto& sphere = std::get<Sphere3D>(scene.collision.obstacles.front());
     const auto center = toView(sphere.center);
     const auto radius = static_cast<float>(sphere.radius);
@@ -112,15 +153,7 @@ void drawScene(const DemoScene3D& scene, std::span<const Transform3D> frames,
     DrawSphereWires(goal, 0.12F, 8, 12, accent);
     DrawSphere(goal, 0.035F, accent);
 
-    for (std::size_t i = 0; i + 1 < frames.size(); ++i) {
-        const auto from = toView(frames[i].translation());
-        const auto to = toView(frames[i + 1].translation());
-        const auto thickness = static_cast<float>(scene.collision.linkRadii[i]);
-        DrawCylinderEx(from, to, thickness, thickness, 24, linkColor);
-        DrawSphereEx(from, thickness, 12, 16, jointColor);
-        DrawSphereEx(to, thickness, 12, 16, jointColor);
-    }
-    DrawSphere(toView(frames.back().translation()), 0.055F, {231, 241, 251, 255});
+    drawArm(scene, frames);
 }
 
 void button(Rectangle rect, const char* label, bool primary, bool hovered) {
@@ -158,7 +191,7 @@ void drawInterface(Rectangle plan, Rectangle focus, const char* action, const ch
     DrawRectangle(0, height - footerHeight, width, footerHeight, panel);
     DrawLine(0, height - footerHeight, width, height - footerHeight, border);
     int x = 23;
-    for (const char* label : {"Right mouse  Look", "Z/S  Forward/back", "Q/D  Strafe", "A/E  Up/down"}) {
+    for (const char* label : {"Right mouse  Look", "Z/S  Forward/back", "Q/D  Strafe", "A/Space  Up", "E  Down"}) {
         DrawText(label, x, height - 27, 16, secondary);
         x += MeasureText(label, 16) + 32;
     }

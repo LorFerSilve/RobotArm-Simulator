@@ -12,9 +12,11 @@ namespace {
 using robotarm::demo::DemoCamera3D;
 using robotarm::demo::DemoScene3D;
 using robotarm::demo::RoutePreview3D;
+using robotarm::demo::cameraClimbInput;
 using robotics::kinematics::armClear3D;
 using robotics::kinematics::forwardKinematics3D;
 using robotics::kinematics::sweptArmClear3D;
+using robotics::math::Transform3D;
 using robotics::math::Vec3;
 
 void require(bool condition, const char* message) {
@@ -28,7 +30,7 @@ void checkCamera() {
     const auto initialPosition = camera.position;
     const auto initialDirection = camera.forward();
     const auto right = initialDirection.cross(DemoCamera3D::up).normalized();
-    const auto towardScene = (Vec3{0.91, 0.0, 0.55} - initialPosition).normalized();
+    const auto towardScene = (Vec3{0.89, 0.0, 0.76} - initialPosition).normalized();
     require((initialDirection - towardScene).length() < tolerance,
             "Focus must aim the camera at the demo scene");
 
@@ -42,10 +44,15 @@ void checkCamera() {
     require((camera.position - initialPosition + right * 1.3).length() < tolerance,
             "Strafing left must stay level and perpendicular to the view");
     camera.move(0.0, 1.0, 0.0, 0.5);
-    camera.move(0.0, 0.0, 1.0, 0.5);
+    const int climb = cameraClimbInput(true, false, false);
+    require(climb == 1 && cameraClimbInput(false, true, false) == climb,
+            "Space and the primary climb key must move upward at the same speed");
+    require(cameraClimbInput(true, true, false) == climb && cameraClimbInput(true, true, true) == 0,
+            "Both climb keys must count as one input and cancel an opposing input");
+    camera.move(0.0, 0.0, climb, 0.5);
     require((camera.position - initialPosition - DemoCamera3D::up * 1.3).length() < tolerance,
             "Climbing must follow world up even with the camera pitched down");
-    camera.move(0.0, 0.0, -1.0, 0.5);
+    camera.move(0.0, 0.0, cameraClimbInput(false, false, true), 0.5);
     require((camera.position - initialPosition).length() < tolerance,
             "Descending must reverse climbing");
     camera.move(1.0, 1.0, 1.0, 0.5);
@@ -64,9 +71,38 @@ void checkCamera() {
             "Focus must restore the starting position and view");
 }
 
+void checkHingeKinematics(const DemoScene3D& scene, const std::array<double, 3>& angles) {
+    constexpr double tolerance = 1e-10;
+    constexpr double turn = 0.15;
+    const auto pose = scene.poseAt(angles);
+    const auto initial = forwardKinematics3D(pose);
+    const Vec3 pitchAxis{-std::sin(angles[0]), std::cos(angles[0]), 0.0};
+    const std::array axes{Vec3{0.0, 0.0, 1.0}, pitchAxis, pitchAxis};
+
+    for (std::size_t joint = 0; joint < pose.size(); ++joint) {
+        require((initial[joint].applyDirection(pose[joint].axis) - axes[joint]).length() < tolerance,
+                "Only the base may yaw; the shoulder and elbow must pitch in one plane");
+        auto adjusted = angles;
+        adjusted[joint] += turn;
+        require(adjusted[joint] <= scene.limits[joint].maxAngle,
+                "Each demo joint must have independent travel from the starting pose");
+        const auto moved = forwardKinematics3D(scene.poseAt(adjusted));
+        const auto pivot = initial[joint].translation();
+        const auto rotation = Transform3D::fromAxisAngle(axes[joint], turn);
+        for (std::size_t frame = 0; frame < initial.size(); ++frame) {
+            const auto before = initial[frame].translation();
+            const auto expected = frame <= joint ? before : pivot + rotation.applyDirection(before - pivot);
+            require((moved[frame].translation() - expected).length() < tolerance,
+                    "Turning one hinge must rotate its downstream links about that axis");
+        }
+    }
+}
+
 void checkDemo() {
     const DemoScene3D scene;
     const std::array start{scene.start[0].angle, scene.start[1].angle, scene.start[2].angle};
+    checkHingeKinematics(scene, start);
+    require(std::abs(scene.goal[2] - start[2]) > 0.2, "The route must visibly articulate the elbow");
     require(armClear3D(scene.start, scene.collision) &&
             armClear3D(scene.poseAt(scene.goal), scene.collision),
             "The demo endpoints must be clear");

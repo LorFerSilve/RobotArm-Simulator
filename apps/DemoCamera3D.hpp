@@ -8,6 +8,10 @@
 
 namespace robotarm::demo {
 
+[[nodiscard]] constexpr int cameraClimbInput(bool up, bool alternateUp, bool down) {
+    return static_cast<int>(up || alternateUp) - static_cast<int>(down);
+}
+
 class DemoCamera3D {
 public:
     robotics::math::Vec3 position{};
@@ -19,8 +23,8 @@ public:
     }
 
     void focus() {
-        position = {4.05, -4.0, 2.7};
-        const auto direction = robotics::math::Vec3{0.91, 0.0, 0.55} - position;
+        position = {0.14, -5.0, 2.63};
+        const auto direction = robotics::math::Vec3{0.89, 0.0, 0.76} - position;
         yaw_ = std::atan2(direction.y, direction.x);
         pitch_ = std::atan2(direction.z, std::hypot(direction.x, direction.y));
     }

@@ -13,18 +13,19 @@
 namespace robotarm::demo {
 
 struct DemoScene3D {
+    // The base yaws about world Z. Both pitch axes follow that yaw and stay parallel.
     std::array<robotics::kinematics::Joint3D, 3> start{{
-        {{0.0, 0.0, 1.0}, -0.75, robotics::math::Transform3D::fromTranslation({0.0, 0.0, 0.32})},
-        {{0.0, 1.0, 0.0}, 0.0, robotics::math::Transform3D::fromTranslation({1.2, 0.0, 0.0})},
-        {{0.0, 1.0, 0.0}, -0.18, robotics::math::Transform3D::fromTranslation({0.8, 0.0, 0.0})}
+        {{0.0, 0.0, 1.0}, -0.82, robotics::math::Transform3D::fromTranslation({0.0, 0.0, 0.52})},
+        {{0.0, 1.0, 0.0}, -0.43, robotics::math::Transform3D::fromTranslation({1.15, 0.0, 0.0})},
+        {{0.0, 1.0, 0.0}, 0.82, robotics::math::Transform3D::fromTranslation({0.86, 0.0, 0.0})}
     }};
     std::array<robotics::kinematics::JointLimits3D, 3> limits{{
-        {-1.0, 1.0}, {-0.9, 0.0}, {-0.18, -0.18}
+        {-2.6, 2.6}, {-1.35, -0.25}, {-0.20, 1.10}
     }};
-    std::array<double, 3> goal{0.75, 0.0, -0.18};
+    std::array<double, 3> goal{0.85, -0.56, 0.54};
     robotics::kinematics::CollisionScene3D collision{
-        .obstacles = {robotics::geometry::Sphere3D{{1.3, 0.0, 0.32}, 0.3}},
-        .linkRadii = {0.12, 0.075, 0.055},
+        .obstacles = {robotics::geometry::Sphere3D{{1.38, 0.0, 0.83}, 0.28}},
+        .linkRadii = {0.235, 0.18, 0.145},
         .selfClearance = 0.03,
         .obstacleClearance = 0.02
     };

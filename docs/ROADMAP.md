@@ -157,9 +157,11 @@ These milestones established the 2D baseline for Phase 5.
 ### Interactive 3D demo
 
 - [x] Render the spatial arm, sphere and goal in raylib and preview a route
-      with a trace of the end effector. Include AZERTY free flight, a focus
-      shortcut and route replay. The `DemoScene3D` regression covers camera
-      movement, the blocked direct route and the collision-checked detour.
+      with a trace of the end effector. Model a rotating base and two
+      single-axis hinges and render their actual axes. Include AZERTY free
+      flight with `A` or `Space` to climb, a focus shortcut and route replay.
+      The `DemoScene3D` regression covers the hinge axes, camera movement,
+      the blocked direct route and the collision-checked detour.
       [Launch and controls](../README.md#interactive-3d-demo)
 
 ## Recent playtest safety fixes and remaining constraints
