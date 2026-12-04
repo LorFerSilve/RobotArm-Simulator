@@ -183,6 +183,10 @@ These milestones established the 2D baseline for Phase 5.
       acceleration limits. Synchronize joint progress and reach zero velocity
       and acceleration at each waypoint. `JointTrajectory3D` and `DemoScene3D`
       cover the timing and the preserved collision-checked detour.
+- [x] Retarget the 3D arm during motion. Complete the active segment to its
+      certified rest waypoint and plan from that pose to the latest goal.
+      `DemoScene3D` covers clipping to the stop, superseded results and
+      holding the pose after a failed replacement search.
 
 ## Recent playtest safety fixes and remaining constraints
 

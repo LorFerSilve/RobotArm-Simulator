@@ -1,4 +1,5 @@
 #include "DemoCamera3D.hpp"
+#include "DemoMotion3D.hpp"
 #include "DemoScene3D.hpp"
 #include "robotics/kinematics/JointTrajectory3D.hpp"
 
@@ -12,7 +13,6 @@
 #include <future>
 #include <optional>
 #include <span>
-#include <stdexcept>
 #include <stop_token>
 #include <utility>
 #include <variant>
@@ -21,6 +21,7 @@
 namespace {
 
 using robotarm::demo::DemoCamera3D;
+using robotarm::demo::DemoMotion3D;
 using robotarm::demo::DemoScene3D;
 using robotarm::demo::cameraClimbInput;
 using robotarm::demo::goalOnPlane;
@@ -205,7 +206,7 @@ void drawInterface(Rectangle plan, Rectangle focus, const char* action, const ch
     DrawText("Goal", 37, 97, 20, textColor);
     DrawText(TextFormat("X %.2f   Y %.2f   Z %.2f m", target.x, target.y, target.z), 37, 124, 16, accent);
     DrawText(status, 37, 149, 16, textColor);
-    DrawText("Left click  Place goal", 37, 177, 15, secondary);
+    DrawText("Left click  Set goal", 37, 177, 15, secondary);
     DrawText("Mouse wheel  Height", 37, 197, 15, secondary);
     if (progress) {
         DrawRectangleRounded({37, 220, 228, 5}, 0.8F, 4, border);
@@ -239,8 +240,7 @@ const char* planningMessage(PlanningFailure3D failure) {
 
 int main() {
     const DemoScene3D scene;
-    auto angles = scene.startAngles();
-    auto target = scene.tipAt(scene.goal);
+    DemoMotion3D motion(scene.startAngles(), scene.tipAt(scene.goal));
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT);
     InitWindow(1100, 700, "RobotArm Simulator - 3D");
     SetWindowMinSize(800, 520);
@@ -253,18 +253,8 @@ int main() {
     bool looking = false;
     std::stop_source stopPlanning;
     std::future<PlannedJointPath3D> pendingPlan;
-    std::optional<JointTrajectory3D> trajectory;
     std::vector<Vector3> trace;
-    double elapsed = 0.0;
-    const char* status = "Ready to plan";
-    const auto stopped = [&] { return !trajectory || elapsed >= trajectory->duration(); };
-    const auto updateTarget = [&](Vec3 point) {
-        if ((point - target).length() == 0.0) return;
-        target = point;
-        trajectory.reset();
-        trace.clear();
-        status = "Ready to plan";
-    };
+    const char* feedback = "Ready to plan";
     while (!WindowShouldClose()) {
         const bool focused = IsWindowFocused();
         if (focused && !hadFocus) keys = CameraKeys{};
@@ -275,7 +265,6 @@ int main() {
         const Rectangle planButton{static_cast<float>(GetScreenWidth() - 150), 13, 128, 36};
         const Rectangle focusButton{planButton.x - 119, 13, 107, 36};
         const bool interactive = focused && !looking;
-        const bool canPlan = interactive && !pendingPlan.valid() && stopped();
         const bool click = interactive && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
         if ((focused && IsKeyPressed(keys.focus)) ||
             (click && CheckCollisionPointRec(mouse, focusButton)))
@@ -286,79 +275,79 @@ int main() {
         const Rectangle viewport{0.0F, headerHeight, static_cast<float>(GetScreenWidth()),
                                  static_cast<float>(GetScreenHeight() - headerHeight - footerHeight)};
         std::optional<Vec3> candidate;
-        if (canPlan && CheckCollisionPointRec(mouse, viewport) && !CheckCollisionPointRec(mouse, goalPanel)) {
+        if (interactive && CheckCollisionPointRec(mouse, viewport) && !CheckCollisionPointRec(mouse, goalPanel)) {
             constexpr double heightStep = 0.05;
+            const auto target = motion.target();
             const double height = std::clamp(target.z + GetMouseWheelMove() * heightStep,
                                              0.0, DemoScene3D::maxGoalHeight);
-            updateTarget({target.x, target.y, height});
             const auto ray = GetScreenToWorldRay(mouse, view);
-            candidate = goalOnPlane(fromView(ray.position), fromView(ray.direction), target.z);
-            if (click && candidate) updateTarget(*candidate);
-        }
-
-        if (canPlan && click && CheckCollisionPointRec(mouse, planButton)) {
-            if (trajectory) {
-                elapsed = 0.0;
-                trajectory->sample(elapsed, angles);
-            } else {
-                try {
-                    pendingPlan = std::async(std::launch::async,
-                        [&scene, start = angles, target, stop = stopPlanning.get_token()] {
-                            return scene.planFrom(start, target, stop);
-                        });
-                    status = "Planning path";
-                } catch (const std::exception& error) {
-                    status = "Could not start planner";
-                    TraceLog(LOG_ERROR, "3D planner could not start: %s", error.what());
-                }
+            candidate = goalOnPlane(fromView(ray.position), fromView(ray.direction), height);
+            if (motion.selectTarget(click && candidate ? *candidate : Vec3{target.x, target.y, height})) {
+                if (motion.planning()) stopPlanning.request_stop();
+                trace.clear();
+                feedback = "Ready to plan";
             }
         }
+
+        if (click && CheckCollisionPointRec(mouse, planButton)) motion.startOrReplay();
+        motion.advance(dt);
 
         if (pendingPlan.valid() && pendingPlan.wait_for(std::chrono::seconds{0}) == std::future_status::ready) {
-            try {
-                auto path = pendingPlan.get();
-                if (path.found()) {
-                    JointTrajectory3D route(std::move(path), scene.limits);
-                    auto sample = angles;
-                    route.sample(0.0, sample);
-                    if (sample != angles)
-                        throw std::logic_error("Planned start does not match the current arm pose");
-                    constexpr int samples = 160;
-                    trace.reserve(samples + 1);
-                    for (int i = 0; i <= samples; ++i) {
-                        route.sample(route.duration() * (static_cast<double>(i) / samples), sample);
-                        trace.push_back(toView(scene.tipAt(sample)));
+            if (motion.finishPlanning()) {
+                try {
+                    auto path = pendingPlan.get();
+                    if (path.found()) {
+                        JointTrajectory3D route(std::move(path), scene.limits);
+                        auto sample = motion.angles();
+                        constexpr int samples = 160;
+                        trace.reserve(samples + 1);
+                        for (int i = 0; i <= samples; ++i) {
+                            route.sample(route.duration() * (static_cast<double>(i) / samples), sample);
+                            trace.push_back(toView(scene.tipAt(sample)));
+                        }
+                        motion.useTrajectory(std::move(route));
+                    } else {
+                        feedback = planningMessage(path.failure);
                     }
-                    trajectory.emplace(std::move(route));
-                    elapsed = 0.0;
-                } else {
-                    status = planningMessage(path.failure);
+                } catch (const std::exception& error) {
+                    trace.clear();
+                    feedback = "Could not plan this goal";
+                    TraceLog(LOG_ERROR, "3D demo planning failed: %s", error.what());
                 }
-            } catch (const std::exception& error) {
-                trace.clear();
-                status = "Could not plan this goal";
-                TraceLog(LOG_ERROR, "3D demo planning failed: %s", error.what());
+            } else {
+                pendingPlan = {};
             }
         }
 
-        std::optional<double> progress;
-        if (trajectory) {
-            elapsed = std::min(elapsed + dt, trajectory->duration());
-            trajectory->sample(elapsed, angles);
-            const bool finished = elapsed >= trajectory->duration();
-            status = finished ? "Goal reached" : "Following timed route";
-            progress = finished ? 1.0 : elapsed / trajectory->duration();
+        if (const auto request = motion.takePlanRequest()) {
+            try {
+                stopPlanning = std::stop_source{};
+                pendingPlan = std::async(std::launch::async,
+                    [&scene, goal = *request, stop = stopPlanning.get_token()] {
+                        return scene.planFrom(goal.start, goal.target, stop);
+                    });
+            } catch (const std::exception& error) {
+                (void)motion.finishPlanning();
+                feedback = "Could not start planner";
+                TraceLog(LOG_ERROR, "3D planner could not start: %s", error.what());
+            }
         }
-        const auto frames = forwardKinematics3D(scene.poseAt(angles));
+
+        const auto progress = motion.progress();
+        const char* status = feedback;
+        if (motion.stopping()) status = "Stopping at waypoint";
+        else if (motion.planning()) status = "Planning path";
+        else if (progress) status = motion.moving() ? "Following timed route" : "Goal reached";
+        const auto frames = forwardKinematics3D(scene.poseAt(motion.angles()));
 
         BeginDrawing();
         ClearBackground(background);
         BeginMode3D(view);
-        drawScene(scene, frames, target, candidate, trace);
+        drawScene(scene, frames, motion.target(), candidate, trace);
         EndMode3D();
-        const bool available = interactive && !pendingPlan.valid() && stopped();
-        drawInterface(planButton, focusButton, trajectory ? "Replay" : "Plan path", status,
-                      target, interactive, available, mouse, progress);
+        const bool available = interactive && !motion.planning() && !motion.moving();
+        drawInterface(planButton, focusButton, progress ? "Replay" : "Plan path", status,
+                      motion.target(), interactive, available, mouse, progress);
         EndDrawing();
     }
     stopPlanning.request_stop();

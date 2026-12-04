@@ -1,4 +1,5 @@
 #include "DemoCamera3D.hpp"
+#include "DemoMotion3D.hpp"
 #include "DemoScene3D.hpp"
 #include "robotics/kinematics/JointTrajectory3D.hpp"
 
@@ -11,6 +12,7 @@
 namespace {
 
 using robotarm::demo::DemoCamera3D;
+using robotarm::demo::DemoMotion3D;
 using robotarm::demo::DemoScene3D;
 using robotarm::demo::cameraClimbInput;
 using robotarm::demo::goalOnPlane;
@@ -176,6 +178,88 @@ void checkDemo() {
     require(!unreachable.found(), "An unreachable position must produce no playable path");
 }
 
+void checkRetarget() {
+    const DemoScene3D scene;
+    const auto start = scene.startAngles();
+    const auto target = scene.tipAt(scene.goal);
+    const auto home = scene.tipAt(start);
+    DemoMotion3D motion(start, target);
+    motion.startOrReplay();
+    const auto first = motion.takePlanRequest();
+    require(first && first->start == start && (first->target - target).length() == 0.0,
+            "The initial plan must use the settled starting pose and current goal");
+    const auto plan = scene.planFrom(first->start, first->target);
+    require(plan.found() && motion.finishPlanning(), "The current demo plan must be available to execute");
+    const JointTrajectory3D route(plan, scene.limits);
+    require(route.waypointTimes().size() > 2, "Retargeting must interrupt a multi-edge detour");
+    const double stopTime = route.waypointTimes()[1];
+    const double firstTick = stopTime / 4.0;
+    motion.useTrajectory(route);
+    motion.advance(firstTick);
+    const auto movingPose = motion.angles();
+    std::array<double, 3> expected{}, speeds{}, accelerations{};
+    route.sample(firstTick, expected, speeds, accelerations);
+    require(motion.moving() && expected == movingPose && speeds != std::array<double, 3>{} &&
+            accelerations != std::array<double, 3>{}, "Retargeting must begin during bounded motion");
+
+    const auto intermediateGoal = scene.tipAt({1.05, -0.68, 0.68});
+    require(motion.selectTarget(intermediateGoal) && motion.stopping() && motion.angles() == movingPose &&
+            !motion.takePlanRequest(), "A changed goal must preserve the pose and wait for rest");
+    motion.advance(firstTick);
+    route.sample(2.0 * firstTick, expected);
+    require(motion.angles() == expected && armClear3D(scene.poseAt(expected), scene.collision),
+            "The stop must continue along the original timed edge");
+    require(motion.selectTarget(home) && !motion.takePlanRequest(),
+            "A second goal during the stop must supersede the first goal");
+    motion.advance(route.duration());
+    route.sample(stopTime, expected, speeds, accelerations);
+    require(!motion.moving() && !motion.stopping() && motion.angles() == expected &&
+            speeds == std::array<double, 3>{} && accelerations == std::array<double, 3>{},
+            "Even an oversized tick must stop at the exact next waypoint with zero speed and acceleration");
+    const auto held = expected;
+
+    const auto replacement = motion.takePlanRequest();
+    require(replacement && replacement->start == held && (replacement->target - home).length() == 0.0,
+            "The next request must use the actual stopped pose and the latest goal");
+    const auto stalePlan = scene.planFrom(replacement->start, replacement->target);
+    require(stalePlan.found(), "The old worker result must be a usable path before it is superseded");
+    constexpr Vec3 unreachable{0.0, 0.0, DemoScene3D::maxGoalHeight};
+    require(motion.selectTarget(unreachable) && !motion.takePlanRequest() && !motion.finishPlanning(),
+            "An in-flight result must be discarded when a newer goal is queued");
+
+    const auto blockedRequest = motion.takePlanRequest();
+    require(blockedRequest && blockedRequest->start == held &&
+            (blockedRequest->target - unreachable).length() == 0.0,
+            "Cancelling a superseded request must preserve the stopped pose and newest goal");
+    const auto blocked = scene.planFrom(blockedRequest->start, blockedRequest->target);
+    require(!blocked.found() && motion.finishPlanning(), "The newest unreachable goal must report a failure");
+    motion.advance(route.duration());
+    require(motion.angles() == held && !motion.moving() && !motion.progress() && !motion.takePlanRequest(),
+            "A failed replacement must hold the stopped pose and discard the old replay");
+
+    require(motion.selectTarget(home) && !motion.takePlanRequest(),
+            "A stationary edit must still wait for Plan path");
+    motion.startOrReplay();
+    const auto recovery = motion.takePlanRequest();
+    require(recovery && recovery->start == held, "Retrying after failure must plan from the held pose");
+    const auto recoveryPlan = scene.planFrom(recovery->start, recovery->target);
+    require(recoveryPlan.found() && motion.finishPlanning(), "A valid goal must recover after failure");
+    const JointTrajectory3D recoveryRoute(recoveryPlan, scene.limits);
+    motion.useTrajectory(recoveryRoute);
+    motion.advance(recoveryRoute.duration());
+    require(!motion.moving() && motion.progress() == 1.0 &&
+            (scene.tipAt(motion.angles()) - home).length() <= IKSettings3D{}.positionTolerance,
+            "The replacement trajectory must reach the new goal from rest");
+
+    DemoMotion3D atWaypoint(start, target);
+    atWaypoint.useTrajectory(route);
+    atWaypoint.advance(stopTime);
+    require(atWaypoint.selectTarget(home), "The goal must change at an exact waypoint");
+    atWaypoint.advance(firstTick);
+    require(atWaypoint.angles() == held && atWaypoint.takePlanRequest(),
+            "A retarget at an existing stop must not enter the next edge");
+}
+
 } // namespace
 
 int main() {
@@ -183,6 +267,7 @@ int main() {
         checkCamera();
         checkGoalPlacement();
         checkDemo();
+        checkRetarget();
     } catch (const std::exception& error) {
         std::cerr << "FAILED: " << error.what() << '\n';
         return 1;

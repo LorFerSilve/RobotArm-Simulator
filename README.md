@@ -118,10 +118,13 @@ cylindrical hinge pins show the rotation axes during movement.
 Point at the scene to preview a goal at the selected height. Click to place
 it and use the mouse wheel to adjust its height in 5 cm steps. The panel
 shows the goal's coordinates in metres. **Plan path** searches in the
-background from the arm's current stopped pose, then plays the verified
-route. The current pose is held if the search fails. The goal can be edited
-again once planning and playback finish. **Replay** explicitly rewinds the
-current preview to its start.
+background from the arm's current stopped pose, then plays the checked route.
+
+Choosing a new goal during motion completes the active segment up to its
+next rest waypoint. The arm then plans automatically to the latest goal from
+that exact pose. Edits during planning cancel the current request and
+supersede its result. The arm holds the stopped pose if the latest search
+fails. **Replay** explicitly rewinds the current completed route to its start.
 
 The arm accelerates and decelerates along the collision-checked joint-space
 segments. The base, shoulder and elbow each have a speed and acceleration
