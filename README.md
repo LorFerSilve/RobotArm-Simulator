@@ -635,12 +635,19 @@ IK, RRT and spline joint coordinates use the intersection of the configured
 limits and the permitted interval for that joint. The spline's control
 points keep each joint coordinate inside that interval between samples.
 
+After the first RRT search turn without a route, the planner can spend part
+of the same growth budget sampling one joint at an active limit. This helps
+find narrow passages close to a limit. The other coordinates and regular
+full-range samples keep exploring the rest of the joint space. All edges
+go through the existing collision checks.
+
 The GUI distinguishes `IK SEARCH BUDGET EXHAUSTED` (no pose within
 tolerance found), `IK FOUND ONLY COLLIDING POSES` (reached poses failed
 the collision checks), and `PATH SEARCH BUDGET EXHAUSTED` (a clear pose
 was found without a certified route). The two budget results describe the
-bounded search outcome. `RobustPlanning2D` tests a recovered redundant
-detour, disconnected branches and the three failure outcomes.
+bounded search outcome. `RobustPlanning2D` tests recovered detours, a narrow
+passage beside a joint limit, rejection when the passage closes, disconnected
+branches and the three failure outcomes.
 
 ## Live end-effector path silhouette
 

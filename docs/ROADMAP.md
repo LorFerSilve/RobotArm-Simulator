@@ -197,9 +197,10 @@ These milestones established the 2D baseline for Phase 5.
       can search through virtual configurations without requiring its internal
       iterations to be target-clear; a real planned route may safely retreat
       from contact that existed when the target was selected.
-- [ ] **Further safety-aware replanning:** handle difficult joint-branch or
-      clearance constraints where the bounded search still cannot find a
-      feasible detour. Do not solve this by relaxing collision constraints.
+- [x] **Further safety-aware replanning:** recover narrow passages beside an
+      active joint limit by sampling that limit within the existing RRT growth
+      budget. `RobustPlanning2D` verifies the safe detour and rejection when
+      the passage has insufficient clearance.
 
 ## Permanent motion regression policy
 

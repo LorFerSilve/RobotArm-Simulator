@@ -21,6 +21,7 @@ using namespace robotics::kinematics;
 using robotics::kinematics::detail::JointAngles;
 using robotics::kinematics::detail::connectJointPaths;
 using robotics::kinematics::detail::samplePreferredAngles;
+using robotics::geometry::Box2D;
 using robotics::geometry::Circle2D;
 using robotics::geometry::Obstacle2D;
 using robotics::geometry::hasObstacleCollision;
@@ -177,6 +178,68 @@ void checkRedundantDetour() {
     throw std::runtime_error("The redundant detour must reach the target");
 }
 
+void checkJointLimitDetour() {
+    constexpr double length = 1.25;
+    constexpr double linkRadius = 0.025;
+    constexpr double maxElbow = 1.8;
+    constexpr std::array start{-1.38, 0.6}, finish{0.75, 0.6};
+    constexpr std::array<Joint2D, 2> arm{{
+        {length, start[0], 0.0, linkRadius}, {length, start[1], 0.0, linkRadius}
+    }};
+    constexpr std::array<JointLimits2D, 2> limits{{{-1.5, 0.9, 2, 6}, {0.25, maxElbow, 2, 6}}};
+    constexpr MotionSettings2D settings{.obstacleClearance = 0.05};
+
+    // At full fold the tip stays inside this radius while the shoulder turns.
+    // Leave an additional millimetre beyond the configured surface clearance.
+    const double foldedReach = 2.0 * length * std::cos(maxElbow / 2.0);
+    const double wallLeft = foldedReach + linkRadius + settings.obstacleClearance + 0.001;
+    constexpr double wallHalfWidth = 0.65;
+    const Box2D wall{{wallLeft + wallHalfWidth, 0.0}, wallHalfWidth, 0.6};
+    const std::array<Obstacle2D, 1> scene{wall};
+    const auto edgeClear = [&](const auto& a, const auto& b) {
+        return sweptArmClear2D(arm, a, b, scene, settings.linkClearance, settings.obstacleClearance);
+    };
+    const std::array beforeWall{start[0], maxElbow}, afterWall{finish[0], maxElbow};
+    require(edgeClear(start, beforeWall) && edgeClear(beforeWall, afterWall) && edgeClear(afterWall, finish),
+            "The reference detour at the permitted elbow limit must be certified clear");
+    require(!edgeClear(start, finish), "The direct motion must hit the wall");
+
+    std::vector<Vec2> points;
+    forwardKinematics(arm, finish, points);
+    const auto target = points.back();
+    auto plan = planJointPath2D(arm, limits, target, settings, scene);
+    require(plan.found(), "The bounded planner must recover the narrow joint-limit detour");
+
+    const auto radii = linkRadii2D(arm);
+    auto pose = arm;
+    PlannedMotion2D follower;
+    follower.usePlan(std::move(plan), target);
+    bool reached = false;
+    for (int tick = 0; tick < 1800 && !reached; ++tick) {
+        const auto status = follower.advance(pose, limits, 1.0 / 60.0, settings, scene);
+        require(!status.blocked, "The certified detour must be executable");
+        for (std::size_t j = 0; j < pose.size(); ++j)
+            require(pose[j].angle >= limits[j].minAngle && pose[j].angle <= limits[j].maxAngle,
+                    "Following the narrow detour must respect the joint limits");
+        require(!hasObstacleCollision(forwardKinematics(pose), scene, settings.obstacleClearance, radii),
+                "Following the narrow detour must preserve obstacle clearance");
+        reached = status.reached;
+    }
+    require(reached, "The narrow detour must deliver the tool to the target");
+
+    // At y = 0 the smallest possible tool x is foldedReach. The wall spans
+    // from just inside that pose's clearance to beyond the arm's full reach.
+    auto closerWall = wall;
+    closerWall.center.x -= 0.002;
+    const std::array<Obstacle2D, 1> closedScene{closerWall};
+    require(!hasObstacleCollision(forwardKinematics(arm), closedScene, settings.obstacleClearance, radii) &&
+            !hasObstacleCollision(points, closedScene, settings.obstacleClearance, radii),
+            "Closing the passage must leave the start and goal individually clear");
+    const auto blocked = planJointPath2D(arm, limits, target, settings, closedScene);
+    require(!blocked.found() && blocked.failure == PlanningFailure2D::PathSearchExhausted,
+            "The search must report failure when the required clearance closes the passage");
+}
+
 void checkOtherBranchIsNotReachable() {
     constexpr std::array<Joint2D, 3> arm{{{1.0, 0.0}, {0.8, 0.7}, {0.6, 0.5}}};
     constexpr std::array<JointLimits2D, 3> limits{{
@@ -312,6 +375,7 @@ int main() {
         checkPreferredRrtSamples();
         checkSharedRrtBudget();
         checkRedundantDetour();
+        checkJointLimitDetour();
         checkOtherBranchIsNotReachable();
         checkStraightPassage();
         checkSearchDiagnostics();

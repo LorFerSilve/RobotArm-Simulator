@@ -1257,10 +1257,24 @@ PlannedJointPath2D planJointPath2D(std::span<const Joint2D> joints,
     const auto sampleUniform = [&](Angles& sample, std::mt19937& random, std::size_t) {
         detail::sampleUniformAngles(sample, random, [&](std::size_t i) { return c.angleRange(i); });
     };
-    const auto searchUniform = [&](std::span<const Angles> goals, std::size_t variants, auto usePath) {
+    const auto sampleDetour = [&](Angles& sample, std::mt19937& random, std::size_t iteration) {
+        sampleUniform(sample, random, iteration);
+        if (best.found() || iteration < rrtIterationsPerTurn) return;
+
+        // Full-range samples rarely enter narrow passages beside a joint limit.
+        // Offer both trees the same active limit on two of every eight turns.
+        constexpr std::size_t limitSamplePeriod = 8;
+        const auto recoveryIteration = iteration - rrtIterationsPerTurn;
+        if (recoveryIteration % limitSamplePeriod >= 2) return;
+        const auto limit = recoveryIteration / limitSamplePeriod;
+        const auto joint = (limit / 2) % sample.size();
+        const auto [low, high] = c.angleRange(joint);
+        sample[joint] = limit % 2 == 0 ? low : high;
+    };
+    const auto searchDetours = [&](std::span<const Angles> goals, std::size_t variants, auto usePath) {
         remainingRrtIterations = connectPaths(c, start, goals, rng,
             {remainingRrtIterations, rrtIterationsPerSearch, rrtIterationsPerTurn, variants},
-            sampleUniform, usePath);
+            sampleDetour, usePath);
     };
     const auto seekShorterRoute = [&](std::span<const Angles> knownGoals) {
         constexpr std::size_t maxInformedIterations = 480;
@@ -1353,7 +1367,7 @@ PlannedJointPath2D planJointPath2D(std::span<const Joint2D> joints,
 
         constexpr int maxRrtCandidates = 4;
         int candidates = 0;
-        searchUniform(goals, 2, [&](std::vector<Angles> path) {
+        searchDetours(goals, 2, [&](std::vector<Angles> path) {
             if (considerDistinct(shorten(c, std::move(path)))) ++candidates;
             return candidates >= maxRrtCandidates || nearStraight();
         });
@@ -1436,7 +1450,7 @@ PlannedJointPath2D planJointPath2D(std::span<const Joint2D> joints,
             attemptLimit = std::min(maxIKAttempts, attempt + 1 + extraIKAttempts);
     }
     if (routes < maxRoutes && !nearStraight()) {
-        searchUniform(detourGoals, 1, [&](std::vector<Angles> path) {
+        searchDetours(detourGoals, 1, [&](std::vector<Angles> path) {
             if (consider(shorten(c, std::move(path)))) ++routes;
             return routes >= maxRoutes || nearStraight();
         });
