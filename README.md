@@ -11,7 +11,7 @@ A modular C++20 robotic arm simulator with custom kinematics, Jacobian-based mot
 - Analytic 2 x N Jacobian, Cartesian end-effector velocity, and 2-joint determinant.
 - Custom damped least-squares inverse kinematics, velocity limiting, and target tolerance.
 - Collision-aware GUI motion with analytic two-link IK, configurable elbow passage, motion bounds, and link, obstacle and target checks.
-- CLI frame telemetry, planning-scenario replay and 40 automatic tests using CTest.
+- CLI frame telemetry, planning-scenario replay and 41 automatic tests using CTest.
 - Interactive 2D GUI, using raylib **only** for display and input: target selection by mouse, real-time telemetry, pause/reset, grid and zoom.
 - Interactive 3D demo with a free-fly camera, certified route playback and an end-effector trace.
 - **Configurable robot arm (Phase 1):** edit each link's length and radius, initial joint angle, rotation range, maximum speed and maximum acceleration for 2–6 joints in the GUI.
@@ -76,6 +76,30 @@ reachable pose within the position tolerance is accepted if it meets the
 joint and collision constraints. The bounded search reports **NO SAFE PATH FOUND**
 if it cannot find a route. **EMERGENCY STOP** identifies an execution
 step that was rejected or a manual emergency stop.
+
+## Moving obstacle demo in 2D
+
+After building the Windows Release GUI, launch the crossing scenario.
+
+```powershell
+.\build\Release\robot_gui.exe --moving-obstacle-demo
+```
+
+The circle moves along the marked line at constant speed and then rests at
+its destination. **Space** pauses or resumes the simulation. **R** restarts
+both the arm and obstacle.
+
+The demo initially plans against the circle's start position. During motion,
+it checks each complete robot step against an envelope containing the circle
+throughout that tick. A step is accepted only when a fully checked stop and
+hold are available from the next pose. The forecast runs the same braking
+curve as the follower, with a bound of 360 ticks. If no step or stop can be
+certified, the demo holds the arm and freezes the simulation clock.
+
+After braking, the arm waits at rest while the background planner searches
+around the obstacle's remaining swept area. It checks the resulting route
+against that area before moving again. The `MovingObstacle2D` regression
+covers a crossing between tick endpoints and the complete stop and replan.
 
 ## Interactive 3D demo
 

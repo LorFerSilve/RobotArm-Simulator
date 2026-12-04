@@ -1,7 +1,10 @@
+#include "MovingObstacleDemo2D.hpp"
+
 #include "robotics/kinematics/ForwardKinematics.hpp"
 #include "robotics/kinematics/SmoothMotion2D.hpp"
 #include "robotics/kinematics/PathPlanning2D.hpp"
 #include "robotics/kinematics/AsyncPlanner2D.hpp"
+#include "robotics/kinematics/MovingObstacleMotion2D.hpp"
 #include "robotics/kinematics/PlanningScenario2D.hpp"
 #include "robotics/kinematics/RobotConfiguration2D.hpp"
 #include "robotics/kinematics/Jacobian2D.hpp"
@@ -14,6 +17,7 @@
 #include <array>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <stdexcept>
 #include <cmath>
 #include <numbers>
@@ -22,6 +26,7 @@
 #include <type_traits>
 #include <variant>
 #include <limits>
+#include <utility>
 
 namespace {
 
@@ -952,9 +957,126 @@ void drawSidebar(int screenWidth, int height, const std::vector<Joint2D>& joints
 
 }
 
+void runMovingObstacleDemo() {
+    using robotics::kinematics::AsyncPlanner2D;
+    using robotics::kinematics::PlannedMotion2D;
+    using robotics::kinematics::advanceWithMovingObstacle2D;
+    using robotics::kinematics::forwardKinematics;
+    using robotics::kinematics::planningFailureMessage;
+
+    const robotarm::demo::MovingObstacleDemo2D demo;
+    const auto target = demo.target();
+    AsyncPlanner2D planner;
+    PlannedMotion2D follower;
+    auto arm = demo.start;
+    enum class Stage { Planning, Moving, Waiting, Replanning, Reached, Halted };
+    Stage stage = Stage::Planning;
+    double time = 0.0;
+    double accumulator = 0.0;
+    double retryAt = 0.0;
+    bool paused = false;
+    bool requestedWhileMoving = false;
+    std::string failure;
+
+    const auto restart = [&] {
+        arm = demo.start;
+        follower.reset();
+        time = accumulator = retryAt = 0.0;
+        stage = Stage::Planning;
+        paused = false;
+        failure.clear();
+        (void)planner.submit(demo.planningScenario(arm, time, true));
+    };
+    restart();
+    while (!WindowShouldClose()) {
+        if (IsKeyPressed(KEY_R)) restart();
+        if (IsKeyPressed(KEY_SPACE)) {
+            paused = !paused;
+            accumulator = 0.0;
+        }
+        if (auto result = planner.takeResult()) {
+            if (result->error.empty() && result->plan.found()) {
+                follower.usePlan(std::move(result->plan), result->target);
+                stage = Stage::Moving;
+            } else if (stage == Stage::Replanning && requestedWhileMoving) {
+                stage = Stage::Waiting;
+                retryAt = std::min(time + 0.25, demo.obstacle.duration());
+            } else {
+                stage = Stage::Halted;
+                failure = result->error.empty() ? planningFailureMessage(result->plan.failure) : result->error;
+            }
+        }
+        const auto running = [&] {
+            return stage == Stage::Moving || stage == Stage::Waiting || stage == Stage::Replanning;
+        };
+        if (!paused && running()) {
+            accumulator += std::min(static_cast<double>(GetFrameTime()), 0.1);
+            for (int ticks = 0; ticks < 6 && accumulator >= fixedDt && running(); ++ticks) {
+                const auto next = advanceWithMovingObstacle2D(follower, arm, demo.limits,
+                                                               demo.obstacle, time, fixedDt, demo.settings);
+                if (!next.advanceTime) {
+                    planner.cancel();
+                    stage = Stage::Halted;
+                    failure = "NO CERTIFIED MOTION - simulation held";
+                    break;
+                }
+                time += fixedDt;
+                accumulator -= fixedDt;
+                if (stage == Stage::Moving && follower.stopState() == MotionStop2D::Controlled)
+                    stage = Stage::Waiting;
+                if (stage == Stage::Waiting && time >= retryAt) {
+                    // This envelope still covers the obstacle if it moves
+                    // farther along the same track while the worker runs.
+                    requestedWhileMoving = time < demo.obstacle.duration();
+                    (void)planner.submit(demo.planningScenario(arm, time, false));
+                    stage = Stage::Replanning;
+                }
+                if (next.motion.reached && time >= demo.obstacle.duration()) stage = Stage::Reached;
+            }
+        }
+
+        const bool braking = follower.stopState() == MotionStop2D::Braking;
+        const char* status = braking ? "Braking before contact" : "Following route";
+        switch (stage) {
+        case Stage::Planning: status = "Planning initial route"; break;
+        case Stage::Waiting: status = "Stopped, waiting for clearance"; break;
+        case Stage::Replanning: status = "Replanning from rest"; break;
+        case Stage::Reached: status = "Goal reached"; break;
+        case Stage::Halted: status = failure.c_str(); break;
+        case Stage::Moving: break;
+        }
+        const auto width = GetScreenWidth();
+        const auto height = GetScreenHeight();
+        const auto view = makeViewport(width, height, 3.2, 1.0F);
+        const auto circle = demo.obstacle.at(time);
+        const auto obstaclePosition = view.toScreen(circle.center);
+        const auto obstacleRadius = static_cast<float>(circle.radius * view.pixelsPerMetre);
+
+        BeginDrawing();
+        ClearBackground(canvasColor);
+        drawGrid(view, width, height);
+        BeginScissorMode(0, headerHeight, width, height - headerHeight - 40);
+        DrawLineEx(view.toScreen(demo.obstacle.at(0.0).center),
+                   view.toScreen(demo.obstacle.at(demo.obstacle.duration()).center), 2.0F, Fade(red, 0.5F));
+        if (follower.pathAvailable()) drawEndEffectorTrace(view, follower.endEffectorTrace());
+        DrawCircleV(obstaclePosition, obstacleRadius, Fade(red, 0.82F));
+        drawArm(view, forwardKinematics(arm), arm, target, stage != Stage::Halted, std::nullopt);
+        EndScissorMode();
+        DrawRectangle(0, 0, width, headerHeight, background);
+        DrawText("Moving obstacle", 24, 18, 24, light);
+        DrawText(status, 267, 23, 18, stage == Stage::Halted ? red :
+                 stage == Stage::Reached ? green : braking ? orange : light);
+        DrawText(TextFormat("%.2f s", time), width - 113, 24, 17, muted);
+        DrawRectangle(0, height - 40, width, 40, background);
+        DrawText(paused ? "SPACE Resume  |  R Restart  |  ESC Close" :
+                 "SPACE Pause  |  R Restart  |  ESC Close", 24, height - 28, 16, muted);
+        EndDrawing();
+    }
+}
+
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
     using robotics::kinematics::MotionStatus2D;
     using robotics::kinematics::PlannedMotion2D;
     using robotics::kinematics::AsyncPlanner2D;
@@ -964,10 +1086,17 @@ int main() {
     using robotics::kinematics::endEffectorVelocity;
     using robotics::kinematics::plannedJointRange2D;
 
+    const bool movingDemo = argc == 2 && std::string_view(argv[1]) == "--moving-obstacle-demo";
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT);
-    InitWindow(initialWidth, initialHeight, "RobotArm Simulator - 2D");
+    InitWindow(initialWidth, initialHeight, movingDemo ? "RobotArm Simulator - Moving obstacle" :
+                                                       "RobotArm Simulator - 2D");
     SetWindowMinSize(980, 720);
     SetTargetFPS(60);
+    if (movingDemo) {
+        runMovingObstacleDemo();
+        CloseWindow();
+        return 0;
+    }
 
     int jointCount = 2;
     robotics::kinematics::MotionSettings2D motionSettings = [] {

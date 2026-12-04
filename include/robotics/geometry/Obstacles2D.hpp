@@ -21,6 +21,22 @@ struct Box2D {
 
 using Obstacle2D = std::variant<Circle2D, Box2D>;
 
+// Linear translation from the initial center to the destination, followed by rest.
+class LinearMovingCircle2D {
+public:
+    LinearMovingCircle2D(Circle2D start, math::Vec2 destination, double duration);
+
+    [[nodiscard]] double duration() const noexcept { return duration_; }
+    [[nodiscard]] Circle2D at(double time) const;
+    [[nodiscard]] Circle2D sweptOver(double begin, double end) const;
+    [[nodiscard]] Obstacle2D remainingEnvelope(double time) const;
+
+private:
+    Circle2D start_;
+    math::Vec2 destination_;
+    double duration_;
+};
+
 // All obstacle dimensions must be positive and finite.
 [[nodiscard]] bool validObstacle(const Obstacle2D& obstacle) noexcept;
 

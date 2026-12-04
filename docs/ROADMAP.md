@@ -78,7 +78,10 @@ completeness and real-time replanning are not yet guaranteed.
       joint and motion limits and collision checks. Expose the setting in
       the robot editor and preserve it in planning scenarios.
       [Controlled elbow reconfiguration](../README.md#controlled-elbow-reconfiguration)
-- [ ] Add replanning and safe stopping around moving obstacles.
+- [x] Add a 2D demo that anticipates a single linearly moving circle,
+      checks the full controlled stop and replans from rest around the
+      obstacle's remaining swept area.
+      [Moving obstacle demo in 2D](../README.md#moving-obstacle-demo-in-2d)
 
 ### Phase 4 — Diagnostics and analysis
 

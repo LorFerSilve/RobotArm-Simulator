@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numeric>
 #include <stdexcept>
 #include <type_traits>
 
@@ -208,6 +209,50 @@ bool hasObstacleCollision(std::span<const math::Vec2> positions,
                 return true;
     }
     return false;
+}
+
+LinearMovingCircle2D::LinearMovingCircle2D(Circle2D start, math::Vec2 destination, double duration)
+    : start_(start), destination_(destination), duration_(duration) {
+    if (!validObstacle(start) || !finite(destination) || !std::isfinite(duration) || duration <= 0.0)
+        throw std::invalid_argument("Invalid moving circle geometry or duration");
+}
+
+Circle2D LinearMovingCircle2D::at(double time) const {
+    if (!std::isfinite(time)) throw std::invalid_argument("Invalid moving circle time");
+    const double t = std::clamp(time / duration_, 0.0, 1.0);
+    return {{std::lerp(start_.center.x, destination_.x, t),
+             std::lerp(start_.center.y, destination_.y, t)}, start_.radius};
+}
+
+Circle2D LinearMovingCircle2D::sweptOver(double begin, double end) const {
+    if (end < begin) throw std::invalid_argument("Moving circle interval must be ordered");
+    const auto first = at(begin);
+    const auto last = at(end);
+    if (first.center.x == last.center.x && first.center.y == last.center.y) return first;
+    const math::Vec2 center{std::midpoint(first.center.x, last.center.x),
+                            std::midpoint(first.center.y, last.center.y)};
+    const double dx = std::max(std::abs(first.center.x - center.x), std::abs(last.center.x - center.x));
+    const double dy = std::max(std::abs(first.center.y - center.y), std::abs(last.center.y - center.y));
+    const double displacement = std::hypot(dx, dy);
+    const Circle2D envelope{center, std::nextafter(start_.radius + displacement,
+                                                  std::numeric_limits<double>::infinity())};
+    if (!validObstacle(envelope)) throw std::overflow_error("Moving circle sweep overflow");
+    return envelope;
+}
+
+Obstacle2D LinearMovingCircle2D::remainingEnvelope(double time) const {
+    const auto current = at(time);
+    if (current.center.x == destination_.x && current.center.y == destination_.y) return current;
+    const math::Vec2 center{std::midpoint(current.center.x, destination_.x),
+                            std::midpoint(current.center.y, destination_.y)};
+    const auto halfExtent = [&](double position, double first, double last) {
+        return std::nextafter(start_.radius + std::max(std::abs(first - position), std::abs(last - position)),
+                              std::numeric_limits<double>::infinity());
+    };
+    const Box2D envelope{center, halfExtent(center.x, current.center.x, destination_.x),
+                         halfExtent(center.y, current.center.y, destination_.y)};
+    if (!validObstacle(envelope)) throw std::overflow_error("Moving circle envelope overflow");
+    return envelope;
 }
 
 } // namespace robotics::geometry

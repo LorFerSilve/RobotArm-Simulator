@@ -20,6 +20,7 @@ add_library(robotics_core STATIC
     src/InverseKinematics3D.cpp
     src/SmoothMotion2D.cpp
     src/PathPlanning2D.cpp
+    src/MovingObstacleMotion2D.cpp
     src/PathPlanning3D.cpp
     src/PlanningScenario2D.cpp
     src/RobotConfiguration2D.cpp
@@ -187,6 +188,11 @@ add_test(NAME RobustPlanning2D COMMAND test_robust_planning)
 add_executable(test_motion_transitions tests/test_motion_transitions.cpp)
 target_link_libraries(test_motion_transitions PRIVATE robotics_core)
 add_test(NAME MotionTransitions2D COMMAND test_motion_transitions)
+
+add_executable(test_moving_obstacle_2d tests/test_moving_obstacle_2d.cpp)
+target_include_directories(test_moving_obstacle_2d PRIVATE "${PROJECT_SOURCE_DIR}/apps")
+target_link_libraries(test_moving_obstacle_2d PRIVATE robotics_core)
+add_test(NAME MovingObstacle2D COMMAND test_moving_obstacle_2d)
 
 add_executable(test_tool_tasks tests/test_tool_tasks.cpp)
 target_link_libraries(test_tool_tasks PRIVATE robotics_core)
