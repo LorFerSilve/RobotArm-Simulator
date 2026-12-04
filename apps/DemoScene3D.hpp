@@ -7,12 +7,17 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <optional>
 #include <stdexcept>
+#include <stop_token>
 #include <vector>
 
 namespace robotarm::demo {
 
 struct DemoScene3D {
+    static constexpr double floorHalfSize = 6.0;
+    static constexpr double maxGoalHeight = 3.0;
+
     // The base yaws about world Z. Both pitch axes follow that yaw and stay parallel.
     std::array<robotics::kinematics::Joint3D, 3> start{{
         {{0.0, 0.0, 1.0}, -0.82, robotics::math::Transform3D::fromTranslation({0.0, 0.0, 0.52})},
@@ -30,16 +35,40 @@ struct DemoScene3D {
         .obstacleClearance = 0.02
     };
 
+    [[nodiscard]] std::array<double, 3> startAngles() const {
+        return {start[0].angle, start[1].angle, start[2].angle};
+    }
+
     [[nodiscard]] auto poseAt(const std::array<double, 3>& angles) const {
         auto pose = start;
         for (std::size_t i = 0; i < pose.size(); ++i) pose[i].angle = angles[i];
         return pose;
     }
 
-    [[nodiscard]] robotics::kinematics::PlannedJointPath3D plan() const {
-        return robotics::kinematics::planJointPath3D(start, limits, goal, collision);
+    [[nodiscard]] robotics::math::Vec3 tipAt(const std::array<double, 3>& angles) const {
+        return robotics::kinematics::forwardKinematics3D(poseAt(angles)).back().translation();
+    }
+
+    [[nodiscard]] robotics::kinematics::PlannedJointPath3D planFrom(
+        const std::array<double, 3>& angles, robotics::math::Vec3 target,
+        std::stop_token stop = {}) const {
+        return robotics::kinematics::planPositionPath3D(poseAt(angles), limits, target, collision, {}, {}, stop);
     }
 };
+
+// Pick a point in the visible scene at the chosen height above the floor.
+[[nodiscard]] inline std::optional<robotics::math::Vec3> goalOnPlane(
+    robotics::math::Vec3 origin, robotics::math::Vec3 direction, double height) {
+    if (!origin.isFinite() || !direction.isFinite() || !std::isfinite(height) ||
+        height < 0.0 || height > DemoScene3D::maxGoalHeight || std::abs(direction.z) < 1e-6)
+        return std::nullopt;
+    const double distance = (height - origin.z) / direction.z;
+    const auto point = origin + direction * distance;
+    if (distance < 0.0 || !point.isFinite() || std::abs(point.x) > DemoScene3D::floorHalfSize ||
+        std::abs(point.y) > DemoScene3D::floorHalfSize)
+        return std::nullopt;
+    return robotics::math::Vec3{point.x, point.y, height};
+}
 
 // Preview each certified edge using the same joint-space interpolation.
 // The clock is for display, with a constant angular rate per edge.

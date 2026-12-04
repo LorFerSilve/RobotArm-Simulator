@@ -13,6 +13,8 @@ using robotarm::demo::DemoCamera3D;
 using robotarm::demo::DemoScene3D;
 using robotarm::demo::RoutePreview3D;
 using robotarm::demo::cameraClimbInput;
+using robotarm::demo::goalOnPlane;
+using robotics::kinematics::IKSettings3D;
 using robotics::kinematics::armClear3D;
 using robotics::kinematics::forwardKinematics3D;
 using robotics::kinematics::sweptArmClear3D;
@@ -98,9 +100,25 @@ void checkHingeKinematics(const DemoScene3D& scene, const std::array<double, 3>&
     }
 }
 
+void checkGoalPlacement() {
+    constexpr Vec3 origin{1.0, -3.0, 3.0};
+    constexpr Vec3 ray{0.25, 0.5, -1.0};
+    const auto picked = goalOnPlane(origin, ray, 1.0);
+    require(picked && (*picked - Vec3{1.5, -2.0, 1.0}).length() < 1e-10,
+            "Clicking the scene must choose the ray intersection at the selected height");
+    const auto lower = goalOnPlane(origin, ray, 0.5);
+    require(lower && (*lower - Vec3{1.625, -1.75, 0.5}).length() < 1e-10,
+            "Picking at a new height must use the same camera ray");
+    require(!goalOnPlane(origin, {0.0, 1.0, 0.0}, 1.0) &&
+            !goalOnPlane(origin, ray * -1.0, 1.0) &&
+            !goalOnPlane({7.0, 0.0, 2.0}, {0.0, 0.0, -1.0}, 1.0),
+            "Parallel, backward and off-scene intersections must not select a goal");
+}
+
 void checkDemo() {
     const DemoScene3D scene;
-    const std::array start{scene.start[0].angle, scene.start[1].angle, scene.start[2].angle};
+    const auto start = scene.startAngles();
+    constexpr double positionTolerance = IKSettings3D{}.positionTolerance;
     checkHingeKinematics(scene, start);
     require(std::abs(scene.goal[2] - start[2]) > 0.2, "The route must visibly articulate the elbow");
     require(armClear3D(scene.start, scene.collision) &&
@@ -108,16 +126,17 @@ void checkDemo() {
             "The demo endpoints must be clear");
     require(!sweptArmClear3D(scene.start, start, scene.goal, scene.collision),
             "The visible obstacle must block the direct route");
-    const auto plan = scene.plan();
+    const auto target = scene.tipAt(scene.goal);
+    const auto plan = scene.planFrom(start, target);
     require(plan.found() && plan.waypoints.size() > 2, "The demo must have a detour");
     for (std::size_t i = 1; i < plan.waypoints.size(); ++i)
         require(sweptArmClear3D(scene.start, plan.waypoints[i - 1], plan.waypoints[i], scene.collision),
                 "The planner must certify each full preview edge");
     const RoutePreview3D preview(plan);
+    const auto settled = preview.anglesAt(preview.duration());
     require(preview.duration() > 0.0 && preview.anglesAt(0.0) == start &&
-            preview.anglesAt(preview.duration()) == scene.goal,
-            "Preview must start and finish at the planner's endpoints");
-    const auto target = forwardKinematics3D(scene.poseAt(scene.goal)).back().translation();
+            (scene.tipAt(settled) - target).length() <= positionTolerance,
+            "Preview must start at the current angles and finish at the spatial goal");
     bool movedAboveGoal = false;
     for (int i = 0; i <= 160; ++i) {
         const auto angles = preview.anglesAt(preview.duration() * (i / 160.0));
@@ -130,6 +149,21 @@ void checkDemo() {
             forwardKinematics3D(pose).back().translation().z > target.z + 0.2;
     }
     require(movedAboveGoal, "The preview must show a spatial detour");
+
+    const auto nextTarget = scene.tipAt({1.05, -0.68, 0.68});
+    const auto nextPlan = scene.planFrom(settled, nextTarget);
+    require(nextPlan.found(), "The stopped demo arm must be able to plan to a second position");
+    const RoutePreview3D next(nextPlan);
+    require(next.anglesAt(0.0) == settled && (scene.tipAt(settled) - nextTarget).length() > 0.1 &&
+            (scene.tipAt(next.anglesAt(next.duration())) - nextTarget).length() <= positionTolerance,
+            "A new goal must start from the previous route's endpoint and reach the new position");
+    for (std::size_t i = 1; i < nextPlan.waypoints.size(); ++i)
+        require(sweptArmClear3D(scene.poseAt(settled), nextPlan.waypoints[i - 1],
+                               nextPlan.waypoints[i], scene.collision),
+                "Replanning from the settled arm must certify every whole edge");
+
+    const auto unreachable = scene.planFrom(settled, {0.0, 0.0, DemoScene3D::maxGoalHeight});
+    require(!unreachable.found(), "An unreachable position must produce no playable path");
 }
 
 } // namespace
@@ -137,6 +171,7 @@ void checkDemo() {
 int main() {
     try {
         checkCamera();
+        checkGoalPlacement();
         checkDemo();
     } catch (const std::exception& error) {
         std::cerr << "FAILED: " << error.what() << '\n';

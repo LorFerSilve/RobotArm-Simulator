@@ -175,6 +175,10 @@ These milestones established the 2D baseline for Phase 5.
       The `DemoScene3D` regression covers the hinge axes, camera movement,
       the blocked direct route and the collision-checked detour.
       [Launch and controls](../README.md#interactive-3d-demo)
+- [x] Place a spatial position goal in the viewport at an adjustable height.
+      Plan in the background from the current stopped pose, play the checked
+      route and hold the pose if planning fails. `DemoScene3D` covers picking,
+      consecutive goals and rejection of an unreachable position.
 
 ## Recent playtest safety fixes and remaining constraints
 

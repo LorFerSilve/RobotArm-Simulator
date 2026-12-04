@@ -5,10 +5,15 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstddef>
 #include <exception>
+#include <future>
 #include <optional>
 #include <span>
+#include <stdexcept>
+#include <stop_token>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -18,7 +23,10 @@ using robotarm::demo::DemoCamera3D;
 using robotarm::demo::DemoScene3D;
 using robotarm::demo::RoutePreview3D;
 using robotarm::demo::cameraClimbInput;
+using robotarm::demo::goalOnPlane;
 using robotics::geometry::Sphere3D;
+using robotics::kinematics::PlannedJointPath3D;
+using robotics::kinematics::PlanningFailure3D;
 using robotics::kinematics::forwardKinematics3D;
 using robotics::math::Transform3D;
 using robotics::math::Vec3;
@@ -39,10 +47,15 @@ constexpr Color jointHousing{63, 117, 156, 255};
 constexpr Color jointColor{203, 222, 241, 255};
 constexpr int headerHeight = 62;
 constexpr int footerHeight = 42;
+constexpr Rectangle goalPanel{22, 82, 258, 153};
 
 // Keep the core's right-handed coordinates and map its vertical axis to raylib Y.
 Vector3 toView(Vec3 point) {
     return {static_cast<float>(point.x), static_cast<float>(point.z), -static_cast<float>(point.y)};
+}
+
+Vec3 fromView(Vector3 point) {
+    return {point.x, -point.z, point.y};
 }
 
 int keyForLetter(char letter, int fallback) {
@@ -87,12 +100,14 @@ void updateCamera(DemoCamera3D& camera, const CameraKeys& keys, double dt,
 }
 
 void drawGround() {
-    DrawPlane({0.0F, -0.02F, 0.0F}, {12.0F, 12.0F}, floorColor);
-    for (int i = -12; i <= 12; ++i) {
+    constexpr auto halfSize = static_cast<float>(DemoScene3D::floorHalfSize);
+    constexpr auto halfSteps = static_cast<int>(DemoScene3D::floorHalfSize * 2.0);
+    DrawPlane({0.0F, -0.02F, 0.0F}, {halfSize * 2.0F, halfSize * 2.0F}, floorColor);
+    for (int i = -halfSteps; i <= halfSteps; ++i) {
         const float at = i * 0.5F;
         const Color color = i % 2 == 0 ? gridColor : Color{27, 40, 55, 255};
-        DrawLine3D({at, 0.0F, -6.0F}, {at, 0.0F, 6.0F}, color);
-        DrawLine3D({-6.0F, 0.0F, at}, {6.0F, 0.0F, at}, color);
+        DrawLine3D({at, 0.0F, -halfSize}, {at, 0.0F, halfSize}, color);
+        DrawLine3D({-halfSize, 0.0F, at}, {halfSize, 0.0F, at}, color);
     }
     DrawLine3D({0.0F, 0.005F, 0.0F}, {3.0F, 0.005F, 0.0F}, {157, 80, 82, 255});
     DrawLine3D({0.0F, 0.005F, 0.0F}, {0.0F, 0.005F, -3.0F}, {71, 118, 166, 255});
@@ -139,7 +154,7 @@ void drawArm(const DemoScene3D& scene, std::span<const Transform3D> frames) {
 }
 
 void drawScene(const DemoScene3D& scene, std::span<const Transform3D> frames,
-               Vector3 goal, std::span<const Vector3> trace) {
+               Vec3 target, std::optional<Vec3> candidate, std::span<const Vector3> trace) {
     drawGround();
     const auto& sphere = std::get<Sphere3D>(scene.collision.obstacles.front());
     const auto center = toView(sphere.center);
@@ -149,6 +164,12 @@ void drawScene(const DemoScene3D& scene, std::span<const Transform3D> frames,
 
     for (std::size_t i = 1; i < trace.size(); ++i)
         DrawLine3D(trace[i - 1], trace[i], routeColor);
+    if (candidate && (*candidate - target).length() > 0.02) {
+        const auto point = toView(*candidate);
+        DrawLine3D({point.x, 0.0F, point.z}, point, Fade(accent, 0.4F));
+        DrawSphereWires(point, 0.08F, 6, 8, Fade(accent, 0.65F));
+    }
+    const auto goal = toView(target);
     DrawLine3D({goal.x, 0.0F, goal.z}, goal, {72, 131, 118, 255});
     DrawSphereWires(goal, 0.12F, 8, 12, accent);
     DrawSphere(goal, 0.035F, accent);
@@ -156,36 +177,38 @@ void drawScene(const DemoScene3D& scene, std::span<const Transform3D> frames,
     drawArm(scene, frames);
 }
 
-void button(Rectangle rect, const char* label, bool primary, bool hovered) {
-    Color fill = primary ? accent : border;
-    if (hovered) fill = primary ? Color{142, 236, 212, 255} : Color{63, 84, 104, 255};
+void button(Rectangle rect, const char* label, bool primary, bool enabled, Vector2 mouse) {
+    Color fill = primary && enabled ? accent : border;
+    if (enabled && CheckCollisionPointRec(mouse, rect))
+        fill = primary ? Color{142, 236, 212, 255} : Color{63, 84, 104, 255};
     DrawRectangleRounded(rect, 0.22F, 6, fill);
+    const Color labelColor = enabled ? (primary ? background : textColor) : secondary;
     DrawText(label, static_cast<int>(rect.x + (rect.width - MeasureText(label, 17)) * 0.5F),
              static_cast<int>(rect.y + (rect.height - 17.0F) * 0.5F), 17,
-             primary ? background : textColor);
+             labelColor);
 }
 
 void drawInterface(Rectangle plan, Rectangle focus, const char* action, const char* status,
-                   bool interactive, Vector2 mouse, std::optional<double> progress) {
+                   Vec3 target, bool interactive, bool canPlan, Vector2 mouse,
+                   std::optional<double> progress) {
     const int width = GetScreenWidth();
     const int height = GetScreenHeight();
     DrawRectangle(0, 0, width, headerHeight, panel);
     DrawLine(0, headerHeight - 1, width, headerHeight - 1, border);
     DrawText("RobotArm Simulator", 23, 18, 26, textColor);
     DrawText("3D", 292, 23, 18, accent);
-    button(plan, action, true, interactive && CheckCollisionPointRec(mouse, plan));
-    button(focus, "Focus  F", false, interactive && CheckCollisionPointRec(mouse, focus));
+    button(plan, action, true, canPlan, mouse);
+    button(focus, "Focus  F", false, interactive, mouse);
 
-    DrawRectangleRounded({22, 82, 235, 133}, 0.12F, 8, Fade(panel, 0.95F));
-    DrawText("Sphere detour", 37, 97, 20, textColor);
-    DrawText(status, 37, 125, 16, secondary);
-    DrawCircle(42, 159, 4, obstacleLines);
-    DrawText("Obstacle", 53, 152, 15, secondary);
-    DrawCircle(139, 159, 4, accent);
-    DrawText("Goal", 150, 152, 15, secondary);
+    DrawRectangleRounded(goalPanel, 0.12F, 8, Fade(panel, 0.95F));
+    DrawText("Goal", 37, 97, 20, textColor);
+    DrawText(TextFormat("X %.2f   Y %.2f   Z %.2f m", target.x, target.y, target.z), 37, 124, 16, accent);
+    DrawText(status, 37, 149, 16, textColor);
+    DrawText("Left click  Place goal", 37, 177, 15, secondary);
+    DrawText("Mouse wheel  Height", 37, 197, 15, secondary);
     if (progress) {
-        DrawRectangleRounded({37, 184, 203, 5}, 0.8F, 4, border);
-        DrawRectangleRounded({37, 184, static_cast<float>(203 * *progress), 5}, 0.8F, 4, accent);
+        DrawRectangleRounded({37, 220, 228, 5}, 0.8F, 4, border);
+        DrawRectangleRounded({37, 220, static_cast<float>(228 * *progress), 5}, 0.8F, 4, accent);
     }
 
     DrawRectangle(0, height - footerHeight, width, footerHeight, panel);
@@ -197,11 +220,26 @@ void drawInterface(Rectangle plan, Rectangle focus, const char* action, const ch
     }
 }
 
+const char* planningMessage(PlanningFailure3D failure) {
+    switch (failure) {
+    case PlanningFailure3D::StartOutOfLimits: return "Start outside joint limits";
+    case PlanningFailure3D::GoalOutOfLimits: return "Goal outside joint limits";
+    case PlanningFailure3D::StartInCollision: return "Start is in collision";
+    case PlanningFailure3D::GoalInCollision: return "Goal is in collision";
+    case PlanningFailure3D::IKSearchExhausted: return "No goal pose found";
+    case PlanningFailure3D::PathSearchExhausted: return "No clear path found";
+    case PlanningFailure3D::Cancelled: return "Planning cancelled";
+    case PlanningFailure3D::None: return "No route available";
+    }
+    return "No route available";
+}
+
 } // namespace
 
 int main() {
     const DemoScene3D scene;
-    const auto goal = toView(forwardKinematics3D(scene.poseAt(scene.goal)).back().translation());
+    auto angles = scene.startAngles();
+    auto target = scene.tipAt(scene.goal);
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT);
     InitWindow(1100, 700, "RobotArm Simulator - 3D");
     SetWindowMinSize(800, 520);
@@ -212,10 +250,20 @@ int main() {
     CameraKeys keys;
     bool hadFocus = IsWindowFocused();
     bool looking = false;
+    std::stop_source stopPlanning;
+    std::future<PlannedJointPath3D> pendingPlan;
     std::optional<RoutePreview3D> preview;
     std::vector<Vector3> trace;
     double elapsed = 0.0;
     const char* status = "Ready to plan";
+    const auto stopped = [&] { return !preview || elapsed >= preview->duration(); };
+    const auto updateTarget = [&](Vec3 point) {
+        if ((point - target).length() == 0.0) return;
+        target = point;
+        preview.reset();
+        trace.clear();
+        status = "Ready to plan";
+    };
     while (!WindowShouldClose()) {
         const bool focused = IsWindowFocused();
         if (focused && !hadFocus) keys = CameraKeys{};
@@ -226,57 +274,91 @@ int main() {
         const Rectangle planButton{static_cast<float>(GetScreenWidth() - 150), 13, 128, 36};
         const Rectangle focusButton{planButton.x - 119, 13, 107, 36};
         const bool interactive = focused && !looking;
+        const bool canPlan = interactive && !pendingPlan.valid() && stopped();
         const bool click = interactive && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
         if ((focused && IsKeyPressed(keys.focus)) ||
             (click && CheckCollisionPointRec(mouse, focusButton)))
             camera.focus();
 
-        if (click && CheckCollisionPointRec(mouse, planButton)) {
-            if (!preview) {
-                try {
-                    const auto path = scene.plan();
-                    if (path.found()) {
-                        preview.emplace(path);
-                        constexpr int samples = 160;
-                        trace.reserve(samples + 1);
-                        for (int i = 0; i <= samples; ++i) {
-                            const auto angles = preview->anglesAt(preview->duration() * i / samples);
-                            trace.push_back(toView(forwardKinematics3D(scene.poseAt(angles)).back().translation()));
-                        }
-                    } else {
-                        status = "No clear path found";
-                    }
-                } catch (const std::exception& error) {
-                    preview.reset();
-                    trace.clear();
-                    status = "Could not plan this scene";
-                    TraceLog(LOG_ERROR, "3D demo planning failed: %s", error.what());
-                }
-            }
-            elapsed = 0.0;
+        const Camera3D view{toView(camera.position), toView(camera.position + camera.forward()),
+                            toView(DemoCamera3D::up), 43.0F, CAMERA_PERSPECTIVE};
+        const Rectangle viewport{0.0F, headerHeight, static_cast<float>(GetScreenWidth()),
+                                 static_cast<float>(GetScreenHeight() - headerHeight - footerHeight)};
+        std::optional<Vec3> candidate;
+        if (canPlan && CheckCollisionPointRec(mouse, viewport) && !CheckCollisionPointRec(mouse, goalPanel)) {
+            constexpr double heightStep = 0.05;
+            const double height = std::clamp(target.z + GetMouseWheelMove() * heightStep,
+                                             0.0, DemoScene3D::maxGoalHeight);
+            updateTarget({target.x, target.y, height});
+            const auto ray = GetScreenToWorldRay(mouse, view);
+            candidate = goalOnPlane(fromView(ray.position), fromView(ray.direction), target.z);
+            if (click && candidate) updateTarget(*candidate);
         }
 
-        auto pose = scene.start;
+        if (canPlan && click && CheckCollisionPointRec(mouse, planButton)) {
+            if (preview) {
+                elapsed = 0.0;
+                angles = preview->anglesAt(elapsed);
+            } else {
+                try {
+                    pendingPlan = std::async(std::launch::async,
+                        [&scene, start = angles, target, stop = stopPlanning.get_token()] {
+                            return scene.planFrom(start, target, stop);
+                        });
+                    status = "Planning path";
+                } catch (const std::exception& error) {
+                    status = "Could not start planner";
+                    TraceLog(LOG_ERROR, "3D planner could not start: %s", error.what());
+                }
+            }
+        }
+
+        if (pendingPlan.valid() && pendingPlan.wait_for(std::chrono::seconds{0}) == std::future_status::ready) {
+            try {
+                const auto path = pendingPlan.get();
+                if (path.found()) {
+                    RoutePreview3D route(path);
+                    if (route.anglesAt(0.0) != angles)
+                        throw std::logic_error("Planned start does not match the current arm pose");
+                    constexpr int samples = 160;
+                    trace.reserve(samples + 1);
+                    for (int i = 0; i <= samples; ++i) {
+                        const auto sample = route.anglesAt(route.duration() * i / samples);
+                        trace.push_back(toView(scene.tipAt(sample)));
+                    }
+                    preview.emplace(std::move(route));
+                    elapsed = 0.0;
+                } else {
+                    status = planningMessage(path.failure);
+                }
+            } catch (const std::exception& error) {
+                trace.clear();
+                status = "Could not plan this goal";
+                TraceLog(LOG_ERROR, "3D demo planning failed: %s", error.what());
+            }
+        }
+
         std::optional<double> progress;
         if (preview) {
             elapsed = std::min(elapsed + dt, preview->duration());
-            pose = scene.poseAt(preview->anglesAt(elapsed));
+            angles = preview->anglesAt(elapsed);
             const bool finished = elapsed >= preview->duration();
             status = finished ? "Goal reached" : "Playing verified route";
             progress = finished ? 1.0 : elapsed / preview->duration();
         }
-        const auto frames = forwardKinematics3D(pose);
+        const auto frames = forwardKinematics3D(scene.poseAt(angles));
 
         BeginDrawing();
         ClearBackground(background);
-        BeginMode3D({toView(camera.position), toView(camera.position + camera.forward()),
-                     toView(DemoCamera3D::up), 43.0F, CAMERA_PERSPECTIVE});
-        drawScene(scene, frames, goal, trace);
+        BeginMode3D(view);
+        drawScene(scene, frames, target, candidate, trace);
         EndMode3D();
-        drawInterface(planButton, focusButton, preview ? "Replay" : "Plan path",
-                      status, interactive, mouse, progress);
+        const bool available = interactive && !pendingPlan.valid() && stopped();
+        drawInterface(planButton, focusButton, preview ? "Replay" : "Plan path", status,
+                      target, interactive, available, mouse, progress);
         EndDrawing();
     }
+    stopPlanning.request_stop();
     if (looking) EnableCursor();
     CloseWindow();
 }

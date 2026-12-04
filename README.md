@@ -13,7 +13,7 @@ A modular C++20 robotic arm simulator with custom kinematics, Jacobian-based mot
 - Collision-aware GUI motion with analytic two-link IK, configurable elbow passage, motion bounds, and link, obstacle and target checks.
 - CLI frame telemetry, planning-scenario replay and 41 automatic tests using CTest.
 - Interactive 2D GUI, using raylib **only** for display and input: target selection by mouse, real-time telemetry, pause/reset, grid and zoom.
-- Interactive 3D demo with a free-fly camera, certified route playback and an end-effector trace.
+- Interactive 3D demo with a free-fly camera, a movable position goal and collision-checked route playback.
 - **Configurable robot arm (Phase 1):** edit each link's length and radius, initial joint angle, rotation range, maximum speed and maximum acceleration for 2–6 joints in the GUI.
 
 The GUI and CLI use the **same** C++20 robotics engine. The GUI simulates **kinematics only**, without forces, torques, or 3D dynamics. Its motion controller now prevents specified link overlaps but does not model full rigid-body physics.
@@ -115,13 +115,21 @@ about a vertical axis. The shoulder and elbow each rotate about a horizontal
 hinge axis and bend in the same vertical plane, which follows the base. The
 cylindrical hinge pins show the rotation axes during movement.
 
-Select **Plan path** to calculate and preview the arm's detour, then **Replay**
-to watch it again.
+Point at the scene to preview a goal at the selected height. Click to place
+it and use the mouse wheel to adjust its height in 5 cm steps. The panel
+shows the goal's coordinates in metres. **Plan path** searches in the
+background from the arm's current stopped pose, then plays the verified
+route. The current pose is held if the search fails. The goal can be edited
+again once planning and playback finish. **Replay** explicitly rewinds the
+current preview to its start.
+
 The arm interpolates the collision-certified linear joint-space segments on
 a display clock. The green trace shows the sampled end-effector path.
 
 | Input | Function |
 | --- | --- |
+| Left click in the scene | Set the goal's horizontal position at the displayed height |
+| Scroll in the scene | Raise or lower the goal |
 | Hold right mouse button and move the mouse | Look around |
 | `Z` / `S` | Fly forward / backward along the viewing direction |
 | `Q` / `D` | Move left / right |
