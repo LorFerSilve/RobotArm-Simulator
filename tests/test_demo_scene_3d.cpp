@@ -18,6 +18,7 @@ using robotarm::demo::cameraClimbInput;
 using robotarm::demo::goalOnPlane;
 using robotics::kinematics::IKSettings3D;
 using robotics::kinematics::JointTrajectory3D;
+using robotics::kinematics::PlanningFailure3D;
 using robotics::kinematics::armClear3D;
 using robotics::kinematics::forwardKinematics3D;
 using robotics::kinematics::sweptArmClear3D;
@@ -260,6 +261,72 @@ void checkRetarget() {
             "A retarget at an existing stop must not enter the next edge");
 }
 
+void requirePositionRoute(const DemoScene3D& scene, const std::array<double, 3>& start, Vec3 target) {
+    const auto plan = scene.planFrom(start, target);
+    require(plan.found(), "The demo must plan to each target with an independently verified route");
+    const JointTrajectory3D trajectory(plan, scene.limits);
+    std::array<double, 3> sample{};
+    trajectory.sample(0.0, sample);
+    require(sample == start, "The route must begin at the supplied arm pose");
+    trajectory.sample(trajectory.duration(), sample);
+    require((scene.tipAt(sample) - target).length() <= IKSettings3D{}.positionTolerance,
+            "Each accepted route must reach the requested position");
+    for (std::size_t i = 1; i < plan.waypoints.size(); ++i)
+        require(sweptArmClear3D(scene.start, plan.waypoints[i - 1], plan.waypoints[i], scene.collision),
+                "Every executed edge must clear the sphere, the floor and the arm itself");
+}
+
+void checkWorkspace() {
+    const DemoScene3D scene;
+    const auto start = scene.startAngles();
+    for (const Vec3 target : {Vec3{1.0, 0.8, 1.15}, Vec3{-1.7, 0.0, 1.15}, Vec3{0.0, -0.6, 1.15},
+                             Vec3{1.35, -0.65, 0.24}, Vec3{0.0, 0.0, 1.98}})
+        requirePositionRoute(scene, start, target);
+
+    // Generate tool positions from joint-angle witnesses across the limits and
+    // keep the ones with a proven direct edge from the start.
+    int witnessed = 0;
+    const std::array elbows{-2.35, -1.65, -0.8, -0.02, 0.0, 0.02, 0.8, 1.65, 2.35};
+    for (int yaw = 0; yaw <= 8; ++yaw) {
+        for (int pitch = 0; pitch <= 8; ++pitch) {
+            const double yawAngle = std::lerp(scene.limits[0].minAngle, scene.limits[0].maxAngle, yaw / 8.0);
+            const double pitchAngle = std::lerp(scene.limits[1].minAngle, scene.limits[1].maxAngle, pitch / 8.0);
+            for (const double elbow : elbows) {
+                const std::array pose{yawAngle, pitchAngle, elbow};
+                if (!sweptArmClear3D(scene.start, start, pose, scene.collision)) continue;
+                ++witnessed;
+                requirePositionRoute(scene, start, scene.tipAt(pose));
+            }
+        }
+    }
+    require(witnessed >= 350, "The workspace regression must cover hundreds of clear reachable positions");
+
+    require(scene.planFrom(start, {0.0, 0.0, 2.8}).failure == PlanningFailure3D::PositionOutOfReach &&
+            scene.planFrom(start, {0.45, 0.0, 0.52}).failure == PlanningFailure3D::PositionOutOfReach,
+            "A goal beyond the link lengths or inside the elbow's inner workspace must report out of reach");
+    require(scene.planFrom(start, {1.38, 0.0, 0.83}).failure == PlanningFailure3D::GoalInCollision &&
+            scene.planFrom(start, {1.30, -0.75, 0.02}).failure == PlanningFailure3D::GoalInCollision,
+            "A reachable position inside the sphere or floor clearance must report a blocked pose");
+}
+
+void checkAlternateElbow() {
+    DemoScene3D scene;
+    const auto start = scene.startAngles();
+    const std::array first{-1.6, -0.75, 1.0};
+    const double length1 = scene.start[1].linkAtZero.translation().x;
+    const double length2 = scene.start[2].linkAtZero.translation().x;
+    const double shoulderOffset = std::atan2(length2 * std::sin(first[2]), length1 + length2 * std::cos(first[2]));
+    const std::array alternate{first[0], first[1] + 2.0 * shoulderOffset, -first[2]};
+    const auto target = scene.tipAt(first);
+    const auto blockedElbow = forwardKinematics3D(scene.poseAt(first))[2].translation();
+    scene.collision.obstacles.push_back(robotics::geometry::Sphere3D{blockedElbow, 0.06});
+    require(!armClear3D(scene.poseAt(first), scene.collision) &&
+            (target - scene.tipAt(alternate)).length() < 1e-10 &&
+            sweptArmClear3D(scene.start, start, alternate, scene.collision),
+            "The fixture needs one blocked elbow and a certified route to the same point with the other elbow");
+    requirePositionRoute(scene, start, target);
+}
+
 } // namespace
 
 int main() {
@@ -268,6 +335,8 @@ int main() {
         checkGoalPlacement();
         checkDemo();
         checkRetarget();
+        checkWorkspace();
+        checkAlternateElbow();
     } catch (const std::exception& error) {
         std::cerr << "FAILED: " << error.what() << '\n';
         return 1;

@@ -24,7 +24,8 @@ enum class PlanningFailure3D {
     StartInCollision,
     GoalInCollision,
     IKSearchExhausted,
-    PathSearchExhausted
+    PathSearchExhausted,
+    PositionOutOfReach
 };
 
 struct PlannedJointPath3D {

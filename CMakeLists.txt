@@ -59,7 +59,7 @@ if(ROBOTARM_BUILD_GUI)
     add_executable(robot_gui apps/robot_gui.cpp)
     target_link_libraries(robot_gui PRIVATE robotics_core raylib)
 
-    add_executable(robot_gui_3d apps/robot_gui_3d.cpp)
+    add_executable(robot_gui_3d apps/robot_gui_3d.cpp apps/DemoScene3D.cpp)
     target_link_libraries(robot_gui_3d PRIVATE robotics_core raylib)
 endif()
 
@@ -238,7 +238,7 @@ add_executable(test_joint_trajectory_3d tests/test_joint_trajectory_3d.cpp)
 target_link_libraries(test_joint_trajectory_3d PRIVATE robotics_core)
 add_test(NAME JointTrajectory3D COMMAND test_joint_trajectory_3d)
 
-add_executable(test_demo_scene_3d tests/test_demo_scene_3d.cpp)
+add_executable(test_demo_scene_3d tests/test_demo_scene_3d.cpp apps/DemoScene3D.cpp)
 target_include_directories(test_demo_scene_3d PRIVATE "${PROJECT_SOURCE_DIR}/apps")
 target_link_libraries(test_demo_scene_3d PRIVATE robotics_core)
 add_test(NAME DemoScene3D COMMAND test_demo_scene_3d)

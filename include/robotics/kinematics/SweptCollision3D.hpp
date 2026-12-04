@@ -3,6 +3,7 @@
 #include "robotics/geometry/Obstacles3D.hpp"
 #include "robotics/kinematics/Joint3D.hpp"
 
+#include <optional>
 #include <span>
 #include <stop_token>
 #include <vector>
@@ -14,6 +15,7 @@ struct CollisionScene3D {
     std::vector<double> linkRadii; // Metres, base to tool. Empty uses centrelines.
     double selfClearance{};       // Additional gap between nonadjacent capsules.
     double obstacleClearance{};   // Additional gap between capsules and obstacles.
+    std::optional<double> floorHeight{}; // World Z floor for links beyond the mounted base (link 0).
 };
 
 // Links are capsules between consecutive FK frame origins. Self-collision

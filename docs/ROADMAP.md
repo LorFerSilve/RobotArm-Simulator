@@ -187,6 +187,10 @@ These milestones established the 2D baseline for Phase 5.
       certified rest waypoint and plan from that pose to the latest goal.
       `DemoScene3D` covers clipping to the stop, superseded results and
       holding the pose after a failed replacement search.
+- [x] Expand the 3D demo's working range to reach close, low and rear goals.
+      Calculate alternative goal poses for the demo's base and two hinges,
+      check the floor throughout the route and distinguish workspace, collision
+      and search failures. Regress known reachable positions across the range.
 
 ## Recent playtest safety fixes and remaining constraints
 

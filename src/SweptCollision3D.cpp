@@ -24,6 +24,7 @@ CollisionContext3D::CollisionContext3D(std::span<const Joint3D> joints, const Co
     geometry::validateLinkRadii(scene.linkRadii, joints.size());
     if (!geometry::validLinkRadius(scene.selfClearance) ||
         !geometry::validLinkRadius(scene.obstacleClearance) ||
+        (scene.floorHeight && !std::isfinite(*scene.floorHeight)) ||
         !std::all_of(scene.obstacles.begin(), scene.obstacles.end(), geometry::validObstacle3D))
         throw std::invalid_argument("Invalid spatial collision scene");
 
@@ -71,13 +72,18 @@ bool CollisionContext3D::poseClear(std::span<const math::Transform3D> frames, do
         if (std::max({std::abs(point.x), std::abs(point.y), std::abs(point.z)}) > coordinateLimit)
             return false;
     }
-    if (!scene_.obstacles.empty()) {
+    if (!scene_.obstacles.empty() || scene_.floorHeight) {
         for (std::size_t i = 0; i < joints_.size(); ++i) {
             const double margin = scene_.obstacleClearance +
                                   geometry::linkRadiusAt(scene_.linkRadii, i) + displacement;
+            const auto from = frames[i].translation();
+            const auto to = frames[i + 1].translation();
+            // A capsule's lowest centreline point is one of its endpoints.
+            if (i > 0 && scene_.floorHeight &&
+                !(std::min(from.z, to.z) - *scene_.floorHeight > margin))
+                return false;
             for (const auto& obstacle : scene_.obstacles) {
-                if (!geometry::detail::segmentClearOfObstacle3D(
-                        frames[i].translation(), frames[i + 1].translation(), obstacle, margin))
+                if (!geometry::detail::segmentClearOfObstacle3D(from, to, obstacle, margin))
                     return false;
             }
         }

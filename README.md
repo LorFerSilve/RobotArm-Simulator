@@ -115,6 +115,14 @@ about a vertical axis. The shoulder and elbow each rotate about a horizontal
 hinge axis and bend in the same vertical plane, which follows the base. The
 cylindrical hinge pins show the rotation axes during movement.
 
+The base covers a full turn between its angular limits. The shoulder and
+elbow can reach close to the base and low over the floor. For an off-axis
+goal, the demo computes the possible base directions and elbow branches,
+checks the resulting tool positions, and tries clear direct edges before
+searching for a detour. On the base axis, a bounded pose search explores
+possible base directions for clearance. The panel reports
+`Outside arm workspace`, `Goal pose is blocked` or `Path search exhausted`.
+
 Point at the scene to preview a goal at the selected height. Click to place
 it and use the mouse wheel to adjust its height in 5 cm steps. The panel
 shows the goal's coordinates in metres. **Plan path** searches in the
@@ -244,6 +252,9 @@ rank-deficient arms, and explicit outcomes on stalled or bounded solves.
 Each link is a capsule between consecutive forward-kinematics frame origins.
 Supply one radius per link in base-to-tool order, or leave the list empty
 for centrelines. The scene and self clearances add to these radii.
+An optional `floorHeight` gives the world Z height of a floor. Moving links
+beyond the mounted base must keep their capsule and obstacle clearance above
+it throughout each swept edge.
 Self-collision checks pairs of nonadjacent links. Links joined through
 coincident wrist axes count as neighbours.
 

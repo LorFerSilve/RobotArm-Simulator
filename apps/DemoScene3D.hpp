@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <numbers>
 #include <optional>
 #include <stop_token>
 
@@ -13,6 +14,7 @@ namespace robotarm::demo {
 
 struct DemoScene3D {
     static constexpr double floorHalfSize = 6.0;
+    static constexpr double floorHeight = -0.02;
     static constexpr double maxGoalHeight = 3.0;
 
     // The base yaws about world Z. Both pitch axes follow that yaw and stay parallel.
@@ -22,14 +24,16 @@ struct DemoScene3D {
         {{0.0, 1.0, 0.0}, 0.82, robotics::math::Transform3D::fromTranslation({0.86, 0.0, 0.0})}
     }};
     std::array<robotics::kinematics::JointLimits3D, 3> limits{{
-        {-2.6, 2.6, 0.95, 3.0}, {-1.35, -0.25, 0.75, 2.2}, {-0.20, 1.10, 1.05, 3.4}
+        {-std::numbers::pi, std::numbers::pi, 0.95, 3.0},
+        {-1.8, 0.30, 0.75, 2.2}, {-2.35, 2.35, 1.05, 3.4}
     }};
     std::array<double, 3> goal{0.85, -0.56, 0.54};
     robotics::kinematics::CollisionScene3D collision{
         .obstacles = {robotics::geometry::Sphere3D{{1.38, 0.0, 0.83}, 0.28}},
         .linkRadii = {0.235, 0.18, 0.145},
         .selfClearance = 0.03,
-        .obstacleClearance = 0.02
+        .obstacleClearance = 0.02,
+        .floorHeight = floorHeight
     };
 
     [[nodiscard]] std::array<double, 3> startAngles() const {
@@ -48,9 +52,7 @@ struct DemoScene3D {
 
     [[nodiscard]] robotics::kinematics::PlannedJointPath3D planFrom(
         const std::array<double, 3>& angles, robotics::math::Vec3 target,
-        std::stop_token stop = {}) const {
-        return robotics::kinematics::planPositionPath3D(poseAt(angles), limits, target, collision, {}, {}, stop);
-    }
+        std::stop_token stop = {}) const;
 };
 
 // Pick a point in the visible scene at the chosen height above the floor.

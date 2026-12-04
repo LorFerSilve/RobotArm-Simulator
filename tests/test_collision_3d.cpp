@@ -120,6 +120,21 @@ void checkSweptSelfCollision() {
             "An intermediate self-collision must invalidate the edge");
 }
 
+void checkFloor() {
+    auto arm = std::array{link({0.0, 0.0, 0.5}), link({1.0, 0.0, 0.0}, 0.0, yAxis)};
+    CollisionScene3D scene{.linkRadii = {0.25, 0.125}, .obstacleClearance = 0.125, .floorHeight = 0.0};
+    const std::array start{0.0, 0.0}, below{0.0, pi}, above{0.0, -pi};
+    require(armClear3D(arm, scene), "The mount may touch the floor while the moving link remains clear");
+    arm[1].angle = pi;
+    require(armClear3D(arm, scene), "Both ends of the downward sweep must be clear");
+    require(!sweptArmClear3D(arm, start, below, scene) && sweptArmClear3D(arm, start, above, scene),
+            "The floor must reject a crossing between clear endpoints and allow the upward sweep");
+
+    arm[1].angle = 0.0;
+    scene.floorHeight = 0.25;
+    require(!armClear3D(arm, scene), "Tangency at the configured floor clearance counts as contact");
+}
+
 void checkSweepOverflow() {
     const std::array arm{link({3.3e307, 0.0, 0.0})};
     const auto base = Transform3D::fromTranslation({1.5e308, 0.0, 0.0});
@@ -157,6 +172,7 @@ int main() {
         checkSelfCollision();
         checkSweptObstacles();
         checkSweptSelfCollision();
+        checkFloor();
         checkSweepOverflow();
         checkInvalidScene();
     } catch (const std::exception& error) {

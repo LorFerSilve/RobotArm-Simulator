@@ -104,7 +104,8 @@ void updateCamera(DemoCamera3D& camera, const CameraKeys& keys, double dt,
 void drawGround() {
     constexpr auto halfSize = static_cast<float>(DemoScene3D::floorHalfSize);
     constexpr auto halfSteps = static_cast<int>(DemoScene3D::floorHalfSize * 2.0);
-    DrawPlane({0.0F, -0.02F, 0.0F}, {halfSize * 2.0F, halfSize * 2.0F}, floorColor);
+    DrawPlane({0.0F, static_cast<float>(DemoScene3D::floorHeight), 0.0F},
+              {halfSize * 2.0F, halfSize * 2.0F}, floorColor);
     for (int i = -halfSteps; i <= halfSteps; ++i) {
         const float at = i * 0.5F;
         const Color color = i % 2 == 0 ? gridColor : Color{27, 40, 55, 255};
@@ -227,9 +228,10 @@ const char* planningMessage(PlanningFailure3D failure) {
     case PlanningFailure3D::StartOutOfLimits: return "Start outside joint limits";
     case PlanningFailure3D::GoalOutOfLimits: return "Goal outside joint limits";
     case PlanningFailure3D::StartInCollision: return "Start is in collision";
-    case PlanningFailure3D::GoalInCollision: return "Goal is in collision";
-    case PlanningFailure3D::IKSearchExhausted: return "No goal pose found";
-    case PlanningFailure3D::PathSearchExhausted: return "No clear path found";
+    case PlanningFailure3D::GoalInCollision: return "Goal pose is blocked";
+    case PlanningFailure3D::IKSearchExhausted: return "Pose search exhausted";
+    case PlanningFailure3D::PositionOutOfReach: return "Outside arm workspace";
+    case PlanningFailure3D::PathSearchExhausted: return "Path search exhausted";
     case PlanningFailure3D::Cancelled: return "Planning cancelled";
     case PlanningFailure3D::None: return "No route available";
     }
