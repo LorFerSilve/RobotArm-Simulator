@@ -22,6 +22,7 @@ add_library(robotics_core STATIC
     src/PathPlanning2D.cpp
     src/MovingObstacleMotion2D.cpp
     src/PathPlanning3D.cpp
+    src/JointTrajectory3D.cpp
     src/PlanningScenario2D.cpp
     src/RobotConfiguration2D.cpp
     src/Obstacles2D.cpp
@@ -232,6 +233,10 @@ add_test(NAME Collision3D COMMAND test_collision_3d)
 add_executable(test_path_planning_3d tests/test_path_planning_3d.cpp)
 target_link_libraries(test_path_planning_3d PRIVATE robotics_core)
 add_test(NAME PathPlanning3D COMMAND test_path_planning_3d)
+
+add_executable(test_joint_trajectory_3d tests/test_joint_trajectory_3d.cpp)
+target_link_libraries(test_joint_trajectory_3d PRIVATE robotics_core)
+add_test(NAME JointTrajectory3D COMMAND test_joint_trajectory_3d)
 
 add_executable(test_demo_scene_3d tests/test_demo_scene_3d.cpp)
 target_include_directories(test_demo_scene_3d PRIVATE "${PROJECT_SOURCE_DIR}/apps")

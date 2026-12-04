@@ -179,6 +179,10 @@ These milestones established the 2D baseline for Phase 5.
       Plan in the background from the current stopped pose, play the checked
       route and hold the pose if planning fails. `DemoScene3D` covers picking,
       consecutive goals and rejection of an unreachable position.
+- [x] Time the checked 3D joint-space segments with per-joint speed and
+      acceleration limits. Synchronize joint progress and reach zero velocity
+      and acceleration at each waypoint. `JointTrajectory3D` and `DemoScene3D`
+      cover the timing and the preserved collision-checked detour.
 
 ## Recent playtest safety fixes and remaining constraints
 

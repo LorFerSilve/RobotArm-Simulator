@@ -1,5 +1,6 @@
 #include "DemoCamera3D.hpp"
 #include "DemoScene3D.hpp"
+#include "robotics/kinematics/JointTrajectory3D.hpp"
 
 #include <array>
 #include <cmath>
@@ -11,10 +12,10 @@ namespace {
 
 using robotarm::demo::DemoCamera3D;
 using robotarm::demo::DemoScene3D;
-using robotarm::demo::RoutePreview3D;
 using robotarm::demo::cameraClimbInput;
 using robotarm::demo::goalOnPlane;
 using robotics::kinematics::IKSettings3D;
+using robotics::kinematics::JointTrajectory3D;
 using robotics::kinematics::armClear3D;
 using robotics::kinematics::forwardKinematics3D;
 using robotics::kinematics::sweptArmClear3D;
@@ -131,31 +132,40 @@ void checkDemo() {
     require(plan.found() && plan.waypoints.size() > 2, "The demo must have a detour");
     for (std::size_t i = 1; i < plan.waypoints.size(); ++i)
         require(sweptArmClear3D(scene.start, plan.waypoints[i - 1], plan.waypoints[i], scene.collision),
-                "The planner must certify each full preview edge");
-    const RoutePreview3D preview(plan);
-    const auto settled = preview.anglesAt(preview.duration());
-    require(preview.duration() > 0.0 && preview.anglesAt(0.0) == start &&
+                "The planner must certify each whole trajectory edge");
+    const JointTrajectory3D trajectory(plan, scene.limits);
+    std::array<double, 3> settled{}, angles{}, speeds{}, accelerations{};
+    trajectory.sample(trajectory.duration(), settled, speeds, accelerations);
+    require(speeds == std::array<double, 3>{} && accelerations == std::array<double, 3>{},
+            "The demo arm must finish at rest before it can plan again");
+    trajectory.sample(0.0, angles);
+    require(trajectory.duration() > 0.0 && angles == start &&
             (scene.tipAt(settled) - target).length() <= positionTolerance,
-            "Preview must start at the current angles and finish at the spatial goal");
+            "The trajectory must start at the current angles and finish at the spatial goal");
     bool movedAboveGoal = false;
     for (int i = 0; i <= 160; ++i) {
-        const auto angles = preview.anglesAt(preview.duration() * (i / 160.0));
+        trajectory.sample(trajectory.duration() * (i / 160.0), angles, speeds, accelerations);
         const auto pose = scene.poseAt(angles);
-        require(armClear3D(pose, scene.collision), "Every preview sample must clear the sphere");
+        require(armClear3D(pose, scene.collision), "Every timed sample must clear the sphere");
         for (std::size_t j = 0; j < angles.size(); ++j)
-            require(angles[j] >= scene.limits[j].minAngle && angles[j] <= scene.limits[j].maxAngle,
-                    "Preview motion must stay inside joint limits");
+            require(angles[j] >= scene.limits[j].minAngle && angles[j] <= scene.limits[j].maxAngle &&
+                    std::abs(speeds[j]) <= scene.limits[j].maxAngularSpeed &&
+                    std::abs(accelerations[j]) <= scene.limits[j].maxAngularAcceleration,
+                    "Timed motion must respect each demo joint's position, speed and acceleration limits");
         movedAboveGoal = movedAboveGoal ||
             forwardKinematics3D(pose).back().translation().z > target.z + 0.2;
     }
-    require(movedAboveGoal, "The preview must show a spatial detour");
+    require(movedAboveGoal, "The trajectory must keep the spatial detour");
 
     const auto nextTarget = scene.tipAt({1.05, -0.68, 0.68});
     const auto nextPlan = scene.planFrom(settled, nextTarget);
     require(nextPlan.found(), "The stopped demo arm must be able to plan to a second position");
-    const RoutePreview3D next(nextPlan);
-    require(next.anglesAt(0.0) == settled && (scene.tipAt(settled) - nextTarget).length() > 0.1 &&
-            (scene.tipAt(next.anglesAt(next.duration())) - nextTarget).length() <= positionTolerance,
+    const JointTrajectory3D next(nextPlan, scene.limits);
+    std::array<double, 3> nextStart{}, nextEnd{};
+    next.sample(0.0, nextStart);
+    next.sample(next.duration(), nextEnd);
+    require(nextStart == settled && (scene.tipAt(settled) - nextTarget).length() > 0.1 &&
+            (scene.tipAt(nextEnd) - nextTarget).length() <= positionTolerance,
             "A new goal must start from the previous route's endpoint and reach the new position");
     for (std::size_t i = 1; i < nextPlan.waypoints.size(); ++i)
         require(sweptArmClear3D(scene.poseAt(settled), nextPlan.waypoints[i - 1],

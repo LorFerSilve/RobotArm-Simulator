@@ -11,7 +11,7 @@ A modular C++20 robotic arm simulator with custom kinematics, Jacobian-based mot
 - Analytic 2 x N Jacobian, Cartesian end-effector velocity, and 2-joint determinant.
 - Custom damped least-squares inverse kinematics, velocity limiting, and target tolerance.
 - Collision-aware GUI motion with analytic two-link IK, configurable elbow passage, motion bounds, and link, obstacle and target checks.
-- CLI frame telemetry, planning-scenario replay and 41 automatic tests using CTest.
+- CLI frame telemetry, planning-scenario replay and 42 automatic tests using CTest.
 - Interactive 2D GUI, using raylib **only** for display and input: target selection by mouse, real-time telemetry, pause/reset, grid and zoom.
 - Interactive 3D demo with a free-fly camera, a movable position goal and collision-checked route playback.
 - **Configurable robot arm (Phase 1):** edit each link's length and radius, initial joint angle, rotation range, maximum speed and maximum acceleration for 2–6 joints in the GUI.
@@ -123,8 +123,11 @@ route. The current pose is held if the search fails. The goal can be edited
 again once planning and playback finish. **Replay** explicitly rewinds the
 current preview to its start.
 
-The arm interpolates the collision-certified linear joint-space segments on
-a display clock. The green trace shows the sampled end-effector path.
+The arm accelerates and decelerates along the collision-checked joint-space
+segments. The base, shoulder and elbow each have a speed and acceleration
+limit in `DemoScene3D`. The joints share the same progress through a segment
+and reach zero velocity and acceleration at every waypoint. The green
+trace shows the sampled end-effector path.
 
 | Input | Function |
 | --- | --- |
@@ -254,10 +257,16 @@ RRT-Connect search for a detour. The returned joint-space waypoints use
 linear interpolation, with each edge checked by the sweep certificate.
 Failure or cancellation returns an empty path and a status.
 
-The following C++ example plans a tilt around a sphere blocking the direct
-rotation.
+`JointTrajectory3D` assigns times to those checked edges. A monotonic
+quintic profile keeps the poses on each original edge and ends each segment
+at rest. Its duration accounts for the tightest speed or acceleration
+bound among all moving joints. `sample()` can return angles, angular
+velocities and angular accelerations for a specified time.
+
+The following C++ example plans and times a tilt around a sphere.
 
 ```cpp
+#include "robotics/kinematics/JointTrajectory3D.hpp"
 #include "robotics/kinematics/PathPlanning3D.hpp"
 
 #include <array>
@@ -266,6 +275,7 @@ using robotics::geometry::Sphere3D;
 using robotics::kinematics::CollisionScene3D;
 using robotics::kinematics::Joint3D;
 using robotics::kinematics::JointLimits3D;
+using robotics::kinematics::JointTrajectory3D;
 using robotics::kinematics::planJointPath3D;
 using robotics::math::Transform3D;
 
@@ -273,16 +283,23 @@ const std::array arm{
     Joint3D{{0.0, 0.0, 1.0}, -0.75},
     Joint3D{{0.0, 1.0, 0.0}, 0.0, Transform3D::fromTranslation({2.0, 0.0, 0.0})}
 };
-const std::array limits{JointLimits3D{-1.0, 1.0}, JointLimits3D{0.0, 0.9}};
+const std::array limits{JointLimits3D{-1.0, 1.0, 0.95, 3.0}, JointLimits3D{0.0, 0.9, 0.75, 2.2}};
 const std::array goal{0.75, 0.0};
 const CollisionScene3D scene{.obstacles = {Sphere3D{{1.3, 0.0, 0.0}, 0.3}},
                              .linkRadii = {0.05, 0.06}, .obstacleClearance = 0.01};
 const auto route = planJointPath3D(arm, limits, goal, scene);
+if (route.found()) {
+    const JointTrajectory3D trajectory(route, limits);
+    std::array<double, 2> angles{};
+    trajectory.sample(trajectory.duration() / 2.0, angles);
+}
 ```
 
 `Collision3D` covers grazing contact, box corners, skew self-collision
 and narrow contacts between sampled poses. `PathPlanning3D` checks
 spatial detours, position and pose targets, joint limits and failure status.
+`JointTrajectory3D` tests motion limits, zero speed and acceleration at
+waypoints, and synchronized progress along the original edges.
 
 ## 2D-D — Tool pose and surface approaches
 

@@ -1,5 +1,6 @@
 #include "DemoCamera3D.hpp"
 #include "DemoScene3D.hpp"
+#include "robotics/kinematics/JointTrajectory3D.hpp"
 
 #include <raylib.h>
 
@@ -21,10 +22,10 @@ namespace {
 
 using robotarm::demo::DemoCamera3D;
 using robotarm::demo::DemoScene3D;
-using robotarm::demo::RoutePreview3D;
 using robotarm::demo::cameraClimbInput;
 using robotarm::demo::goalOnPlane;
 using robotics::geometry::Sphere3D;
+using robotics::kinematics::JointTrajectory3D;
 using robotics::kinematics::PlannedJointPath3D;
 using robotics::kinematics::PlanningFailure3D;
 using robotics::kinematics::forwardKinematics3D;
@@ -252,15 +253,15 @@ int main() {
     bool looking = false;
     std::stop_source stopPlanning;
     std::future<PlannedJointPath3D> pendingPlan;
-    std::optional<RoutePreview3D> preview;
+    std::optional<JointTrajectory3D> trajectory;
     std::vector<Vector3> trace;
     double elapsed = 0.0;
     const char* status = "Ready to plan";
-    const auto stopped = [&] { return !preview || elapsed >= preview->duration(); };
+    const auto stopped = [&] { return !trajectory || elapsed >= trajectory->duration(); };
     const auto updateTarget = [&](Vec3 point) {
         if ((point - target).length() == 0.0) return;
         target = point;
-        preview.reset();
+        trajectory.reset();
         trace.clear();
         status = "Ready to plan";
     };
@@ -296,9 +297,9 @@ int main() {
         }
 
         if (canPlan && click && CheckCollisionPointRec(mouse, planButton)) {
-            if (preview) {
+            if (trajectory) {
                 elapsed = 0.0;
-                angles = preview->anglesAt(elapsed);
+                trajectory->sample(elapsed, angles);
             } else {
                 try {
                     pendingPlan = std::async(std::launch::async,
@@ -315,18 +316,20 @@ int main() {
 
         if (pendingPlan.valid() && pendingPlan.wait_for(std::chrono::seconds{0}) == std::future_status::ready) {
             try {
-                const auto path = pendingPlan.get();
+                auto path = pendingPlan.get();
                 if (path.found()) {
-                    RoutePreview3D route(path);
-                    if (route.anglesAt(0.0) != angles)
+                    JointTrajectory3D route(std::move(path), scene.limits);
+                    auto sample = angles;
+                    route.sample(0.0, sample);
+                    if (sample != angles)
                         throw std::logic_error("Planned start does not match the current arm pose");
                     constexpr int samples = 160;
                     trace.reserve(samples + 1);
                     for (int i = 0; i <= samples; ++i) {
-                        const auto sample = route.anglesAt(route.duration() * i / samples);
+                        route.sample(route.duration() * (static_cast<double>(i) / samples), sample);
                         trace.push_back(toView(scene.tipAt(sample)));
                     }
-                    preview.emplace(std::move(route));
+                    trajectory.emplace(std::move(route));
                     elapsed = 0.0;
                 } else {
                     status = planningMessage(path.failure);
@@ -339,12 +342,12 @@ int main() {
         }
 
         std::optional<double> progress;
-        if (preview) {
-            elapsed = std::min(elapsed + dt, preview->duration());
-            angles = preview->anglesAt(elapsed);
-            const bool finished = elapsed >= preview->duration();
-            status = finished ? "Goal reached" : "Playing verified route";
-            progress = finished ? 1.0 : elapsed / preview->duration();
+        if (trajectory) {
+            elapsed = std::min(elapsed + dt, trajectory->duration());
+            trajectory->sample(elapsed, angles);
+            const bool finished = elapsed >= trajectory->duration();
+            status = finished ? "Goal reached" : "Following timed route";
+            progress = finished ? 1.0 : elapsed / trajectory->duration();
         }
         const auto frames = forwardKinematics3D(scene.poseAt(angles));
 
@@ -354,7 +357,7 @@ int main() {
         drawScene(scene, frames, target, candidate, trace);
         EndMode3D();
         const bool available = interactive && !pendingPlan.valid() && stopped();
-        drawInterface(planButton, focusButton, preview ? "Replay" : "Plan path", status,
+        drawInterface(planButton, focusButton, trajectory ? "Replay" : "Plan path", status,
                       target, interactive, available, mouse, progress);
         EndDrawing();
     }

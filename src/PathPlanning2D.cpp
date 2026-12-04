@@ -1,6 +1,7 @@
 #include "robotics/kinematics/PathPlanning2D.hpp"
 
 #include "JointSpaceRrt.hpp"
+#include "QuinticTimeProfile.hpp"
 
 #include "robotics/kinematics/ForwardKinematics.hpp"
 #include "robotics/kinematics/Jacobian2D.hpp"
@@ -1649,7 +1650,7 @@ MotionStatus2D PlannedMotion2D::advance(std::span<Joint2D> joints,
             const double speed = std::min(settings.maxAngularSpeed, limits[j].maxAngularSpeed);
             const double acceleration = std::min(settings.maxAngularAcceleration,
                                                  limits[j].maxAngularAcceleration);
-            requiredDuration = std::max({requiredDuration, 1.875 * distance / speed,
+            requiredDuration = std::max({requiredDuration, detail::quinticMaxRate * distance / speed,
                 std::sqrt(11.0 * distance / acceleration),
                 std::cbrt(108.0 * distance / settings.maxAngularJerk)});
         }
@@ -1736,9 +1737,8 @@ MotionStatus2D PlannedMotion2D::advance(std::span<Joint2D> joints,
         }
     } else {
         const double u = elapsed / nominalDuration;
-        const double timeRate = 30.0 * u * u * (1.0 - u) * (1.0 - u) *
-                                (clockRate / nominalDuration);
-        const double progress = u * u * u * (10.0 + u * (-15.0 + 6.0 * u));
+        const double timeRate = detail::quinticRate(u) * (clockRate / nominalDuration);
+        const double progress = detail::quinticProgress(u);
         for (std::size_t j = 0; j < joints.size(); ++j) {
             next[j] = std::lerp(path_[index_ - 1][j], path_[index_][j], progress);
             proposed[j].angularVelocity = (path_[index_][j] - path_[index_ - 1][j]) * timeRate;

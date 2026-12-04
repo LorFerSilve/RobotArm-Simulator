@@ -13,6 +13,8 @@ struct Joint3D {
 struct JointLimits3D {
     double minAngle{}; // Inclusive, radians.
     double maxAngle{};
+    double maxAngularSpeed{2.0};        // rad/s when timing a trajectory.
+    double maxAngularAcceleration{6.0}; // rad/s^2 when timing a trajectory.
 };
 
 } // namespace robotics::kinematics
